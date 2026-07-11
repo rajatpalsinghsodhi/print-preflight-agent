@@ -1,0 +1,48 @@
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+*.egg-info/
+.eggs/
+dist/
+build/
+
+# Environment / secrets
+.env
+.env.*
+!.env.example
+credentials.json
+*.pem
+secrets/
+
+# Node
+node_modules/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*~
+
+# Local Claude / Cursor tooling
+.claude/
+
+# Temp / artifacts
+tmp/
+/tmp/
+*.tmp
+*.log
+
+# Root-level test image dumps (keep tests/ fixtures)
+/*.png
+/*.tif
+/*.tiff

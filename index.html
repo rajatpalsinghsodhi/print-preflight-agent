@@ -1,0 +1,713 @@
+<!DOCTYPE html>
+<html class="h-full" lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Print Preflight Agent</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@600&family=Inter:wght@400;700&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet" />
+  <script id="tailwind-config">
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          colors: {
+            "surface-variant": "#dae2fd",
+            "surface-container-low": "#f2f3ff",
+            "on-tertiary-fixed-variant": "#832600",
+            "outline": "#727687",
+            "on-tertiary-container": "#fff6f4",
+            "on-primary-fixed-variant": "#003fa4",
+            "primary-fixed": "#dae1ff",
+            "on-primary": "#ffffff",
+            "surface-container-high": "#e2e7ff",
+            "surface-dim": "#d2d9f4",
+            "primary-fixed-dim": "#b3c5ff",
+            "error-container": "#ffdad6",
+            "inverse-primary": "#b3c5ff",
+            "on-tertiary-fixed": "#390c00",
+            "on-tertiary": "#ffffff",
+            "on-secondary": "#ffffff",
+            "inverse-on-surface": "#eef0ff",
+            "surface-container-highest": "#dae2fd",
+            "surface-bright": "#faf8ff",
+            "surface-container-lowest": "#ffffff",
+            "on-secondary-container": "#54647a",
+            "on-secondary-fixed-variant": "#38485d",
+            "on-error": "#ffffff",
+            "outline-variant": "#c2c6d8",
+            "inverse-surface": "#283044",
+            "on-surface": "#131b2e",
+            "surface-container": "#eaedff",
+            "surface": "#faf8ff",
+            "on-background": "#131b2e",
+            "secondary-fixed": "#d3e4fe",
+            "on-error-container": "#93000a",
+            "on-surface-variant": "#424656",
+            "on-primary-fixed": "#001849",
+            "secondary-container": "#d0e1fb",
+            "primary-container": "#0066ff",
+            "tertiary-container": "#cc4204",
+            "on-secondary-fixed": "#0b1c30",
+            "background": "#faf8ff",
+            "tertiary": "#a33200",
+            "secondary": "#505f76",
+            "primary": "#0050cb",
+            "surface-tint": "#0054d6",
+            "tertiary-fixed-dim": "#ffb59d",
+            "on-primary-container": "#f8f7ff",
+            "secondary-fixed-dim": "#b7c8e1",
+            "tertiary-fixed": "#ffdbd0",
+            "error": "#ba1a1a"
+          },
+          borderRadius: {
+            DEFAULT: "0.25rem",
+            lg: "0.5rem",
+            xl: "0.75rem",
+            full: "9999px"
+          },
+          spacing: {
+            "element-gap": "0.75rem",
+            "section-gap": "1.5rem",
+            "container-padding": "2rem",
+            "gutter": "1rem",
+            "max-width": "1200px"
+          },
+          fontFamily: {
+            "headline-md": ["Geist"],
+            "status-badge": ["Inter"],
+            "headline-lg": ["Geist"],
+            "body-md": ["Inter"],
+            "body-sm": ["Inter"],
+            "label-mono": ["JetBrains Mono"]
+          },
+          fontSize: {
+            "headline-md": ["18px", { lineHeight: "24px", letterSpacing: "-0.01em", fontWeight: "600" }],
+            "status-badge": ["11px", { lineHeight: "12px", letterSpacing: "0.05em", fontWeight: "700" }],
+            "headline-lg": ["24px", { lineHeight: "32px", letterSpacing: "-0.02em", fontWeight: "600" }],
+            "body-md": ["14px", { lineHeight: "20px", fontWeight: "400" }],
+            "body-sm": ["13px", { lineHeight: "18px", fontWeight: "400" }],
+            "label-mono": ["12px", { lineHeight: "16px", letterSpacing: "0.02em", fontWeight: "500" }]
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    .material-symbols-outlined {
+      font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 24;
+    }
+    .symbol-filled {
+      font-variation-settings: 'FILL' 1, 'wght' 400, 'GRAD' 0, 'opsz' 24;
+    }
+    .pattern-bg {
+      background-image: radial-gradient(var(--tw-colors-outline-variant) 1px, transparent 1px);
+      background-size: 16px 16px;
+    }
+  </style>
+</head>
+<body class="bg-surface text-on-surface h-full flex flex-col font-body-md">
+  <!-- TopNavBar -->
+  <header class="bg-surface text-primary border-b border-outline-variant shadow-sm flex justify-between items-center w-full px-container-padding h-16 z-50">
+    <div class="flex items-center gap-6">
+      <span class="text-headline-lg font-headline-lg text-primary tracking-tight">Print Preflight Agent</span>
+      <nav class="hidden md:flex gap-4">
+        <a class="text-on-surface-variant hover:text-primary transition-colors duration-200 text-body-md font-body-md py-1" href="#">Dashboard</a>
+        <a class="text-primary font-bold border-b-2 border-primary pb-1 text-body-md font-body-md transition-colors duration-200 hover:text-primary" href="#">Projects</a>
+        <a class="text-on-surface-variant hover:text-primary transition-colors duration-200 text-body-md font-body-md py-1" href="#">Reports</a>
+      </nav>
+    </div>
+    <div class="flex items-center gap-4">
+      <button id="statusBtn" class="bg-primary text-on-primary px-4 py-2 rounded-DEFAULT text-body-sm font-body-sm font-semibold hover:bg-surface-tint transition-colors" style="display: none;">
+        <span id="statusText">Processing…</span>
+      </button>
+    </div>
+  </header>
+
+  <div class="flex flex-1 overflow-hidden w-full">
+    <!-- SideNavBar -->
+    <aside class="bg-surface-container-low text-primary hidden md:flex flex-col h-full py-section-gap px-gutter border-r border-outline-variant w-64 flex-shrink-0">
+      <div class="mb-8">
+        <div class="flex items-center gap-3 mb-1">
+          <div class="w-10 h-10 rounded-DEFAULT bg-primary-container text-on-primary-container flex items-center justify-center">
+            <span class="material-symbols-outlined">design_services</span>
+          </div>
+          <div>
+            <h2 class="text-headline-md font-headline-md text-on-surface leading-tight">Print Project</h2>
+            <span class="text-body-sm font-body-sm text-on-surface-variant">New Upload</span>
+          </div>
+        </div>
+      </div>
+      <nav class="flex flex-col gap-1 flex-1">
+        <a id="navUpload" class="bg-secondary-container text-on-secondary-container font-semibold rounded-lg text-body-sm font-body-sm py-2 px-3 flex items-center gap-3 translate-x-1 duration-150 transition-all cursor-pointer">
+          <span class="material-symbols-outlined text-lg">cloud_upload</span> Upload
+        </a>
+        <a id="navReport" class="text-on-surface-variant hover:bg-surface-variant transition-all text-body-sm font-body-sm py-2 px-3 flex items-center gap-3 rounded-lg cursor-pointer">
+          <span class="material-symbols-outlined text-lg">analytics</span> Report
+        </a>
+        <a id="navFixes" class="text-on-surface-variant hover:bg-surface-variant transition-all text-body-sm font-body-sm py-2 px-3 flex items-center gap-3 rounded-lg cursor-pointer">
+          <span class="material-symbols-outlined text-lg">auto_fix_high</span> Fixes
+        </a>
+        <a id="navExport" class="text-on-surface-variant hover:bg-surface-variant transition-all text-body-sm font-body-sm py-2 px-3 flex items-center gap-3 rounded-lg cursor-pointer" style="display: none;">
+          <span class="material-symbols-outlined text-lg">file_download</span> Export
+        </a>
+      </nav>
+      <div class="mt-auto flex flex-col gap-4">
+        <button class="w-full bg-surface border border-outline-variant text-on-surface py-2 rounded-DEFAULT text-body-sm font-body-sm hover:bg-surface-variant transition-colors">Reset Analysis</button>
+      </div>
+    </aside>
+
+    <!-- Main Content -->
+    <main class="flex-1 overflow-y-auto p-container-padding bg-surface" id="mainContent">
+      <!-- UPLOAD SCREEN -->
+      <div id="uploadScreen" class="max-w-2xl mx-auto mt-12">
+        <div class="text-center mb-section-gap">
+          <h1 class="text-headline-lg font-headline-lg text-on-surface mb-2">Initialize Preflight</h1>
+          <p class="text-body-md font-body-md text-on-surface-variant">Select product specifications and upload print-ready artwork for analysis.</p>
+        </div>
+        <div class="bg-surface-container-lowest border border-outline-variant rounded-xl p-8 shadow-[0_1px_2px_rgba(0,0,0,0.05)]">
+          <div class="mb-section-gap">
+            <label class="block text-body-sm font-body-sm font-semibold text-on-surface mb-2" for="product">Product Type</label>
+            <select class="w-full bg-surface border border-outline-variant text-on-surface text-body-md font-body-md rounded-DEFAULT focus:ring-primary focus:border-primary" id="product" onchange="onProductChange()">
+              <option value="business_card">Business Card (3.5" x 2")</option>
+              <option value="postcard_4x6">Postcard (6" x 4")</option>
+              <option value="flyer_letter">Flyer (8.5" x 11")</option>
+              <option value="flyer_half_letter">Flyer 8.5x5.5 (5.5" x 8.5")</option>
+              <option value="custom">Custom Size…</option>
+            </select>
+          </div>
+
+          <!-- Custom Fields (hidden by default) -->
+          <div id="customFields" style="display: none;" class="mb-section-gap p-4 bg-surface-container-low rounded-lg border border-outline-variant">
+            <h3 class="text-body-md font-body-md font-semibold text-on-surface mb-4">Custom Dimensions</h3>
+            <div class="grid grid-cols-3 gap-4">
+              <div>
+                <label class="block text-body-sm font-body-sm font-semibold text-on-surface mb-2" for="customWidth">Width (in)</label>
+                <input type="number" id="customWidth" min="0.5" step="0.0625" placeholder="e.g. 3.5" class="w-full bg-surface border border-outline-variant text-on-surface rounded-DEFAULT p-2" />
+              </div>
+              <div>
+                <label class="block text-body-sm font-body-sm font-semibold text-on-surface mb-2" for="customHeight">Height (in)</label>
+                <input type="number" id="customHeight" min="0.5" step="0.0625" placeholder="e.g. 2.0" class="w-full bg-surface border border-outline-variant text-on-surface rounded-DEFAULT p-2" />
+              </div>
+              <div>
+                <label class="block text-body-sm font-body-sm font-semibold text-on-surface mb-2" for="customBleed">Bleed per side (in)</label>
+                <input type="number" id="customBleed" min="0" step="0.0625" placeholder="e.g. 0.125" class="w-full bg-surface border border-outline-variant text-on-surface rounded-DEFAULT p-2" />
+              </div>
+            </div>
+            <div class="text-label-mono font-label-mono text-on-surface-variant text-xs mt-2">Bleed is applied to each side individually (e.g. 0.25" bleed adds 0.25" to left, right, top, and bottom — 0.5" total to width/height).</div>
+            <div id="customError" class="text-error text-body-sm font-body-sm mt-2"></div>
+          </div>
+
+          <div class="border-2 border-dashed border-outline-variant rounded-lg p-12 text-center bg-surface-container-low hover:bg-surface-variant transition-colors cursor-pointer group mb-section-gap" onclick="document.getElementById('file').click()">
+            <span class="material-symbols-outlined text-4xl text-outline mb-4 group-hover:text-primary transition-colors">upload_file</span>
+            <h3 class="text-headline-md font-headline-md text-on-surface mb-1">Drag & Drop Artwork</h3>
+            <p class="text-body-sm font-body-sm text-on-surface-variant mb-4">or click to browse local files</p>
+            <p class="text-label-mono font-label-mono text-outline text-xs">Supported: PDF, TIFF, EPS, PNG (Max 500MB)</p>
+          </div>
+          <input type="file" id="file" accept=".pdf,.tif,.tiff,.eps,.png" style="display: none;" />
+
+          <div class="flex justify-end">
+            <button class="bg-primary text-on-primary px-8 py-3 rounded-lg text-body-md font-body-md font-semibold hover:bg-surface-tint transition-colors flex items-center gap-2 shadow-sm" onclick="runPreflight()" id="runBtn">
+              Run Preflight <span class="material-symbols-outlined text-sm">arrow_forward</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- REPORT SCREEN -->
+      <div id="reportScreen" style="display: none;">
+        <div class="mb-section-gap">
+          <h1 class="text-headline-lg font-headline-lg text-on-surface mb-2">Preflight Report</h1>
+          <p class="text-body-md font-body-md text-on-surface-variant" id="reportSubtitle"></p>
+        </div>
+
+        <!-- Summary Header -->
+        <div id="summaryCard" class="bg-error-container/30 border border-error-container rounded-xl p-6 mb-8 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+          <div class="flex items-start gap-4">
+            <div class="w-12 h-12 rounded-full bg-error text-on-error flex items-center justify-center shrink-0 shadow-sm">
+              <span class="material-symbols-outlined text-[28px]">warning</span>
+            </div>
+            <div>
+              <h2 class="text-headline-lg font-headline-lg text-on-background mb-1" id="summaryTitle">Not Print Ready</h2>
+              <p class="text-body-md font-body-md text-on-surface-variant" id="summaryText"></p>
+            </div>
+          </div>
+          <button class="bg-on-background text-surface whitespace-nowrap px-6 py-2.5 rounded-lg font-body-sm font-medium hover:bg-on-surface-variant transition-colors shrink-0 flex items-center gap-2" onclick="switchScreen('fixes')">
+            <span class="material-symbols-outlined text-[18px]">auto_fix_high</span> Review Fixes
+          </button>
+        </div>
+
+        <!-- Issues List -->
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <div class="lg:col-span-8 flex flex-col gap-4">
+            <h3 class="text-headline-md font-headline-md text-on-background mb-2">Preflight Checklist</h3>
+            <div id="issuesList"></div>
+          </div>
+
+          <!-- Preview -->
+          <div class="lg:col-span-4 flex flex-col gap-6">
+            <div class="bg-surface border border-outline-variant rounded-xl p-4 sticky top-4">
+              <div class="flex items-center justify-between mb-4">
+                <h3 class="text-body-md font-body-md font-bold text-on-background">File Preview</h3>
+                <span id="pageCountLabel1" class="text-label-mono font-label-mono text-on-surface-variant text-xs"></span>
+              </div>
+              <div class="bg-surface-container-low border border-outline-variant/50 rounded mb-4 h-[340px]">
+                <div id="previewStrip1" class="flex gap-2 overflow-x-auto justify-center p-2 h-full"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- FIXES SCREEN -->
+      <div id="fixesScreen" style="display: none;" class="flex flex-col h-full">
+        <header class="mb-section-gap">
+          <h1 class="text-headline-lg font-headline-lg text-on-surface mb-2">Apply Automated Fixes</h1>
+          <p class="text-body-md font-body-md text-on-surface-variant">Review the bleed generation method and preview before downloading.</p>
+        </header>
+
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-section-gap flex-1">
+          <!-- Left Column: Controls -->
+          <div class="lg:col-span-4 flex flex-col gap-section-gap">
+            <!-- Bleed Method Selection -->
+            <div id="bleedMethodCard" style="display: none;" class="bg-surface border border-outline-variant rounded-xl p-5 shadow-[0_1px_2px_rgba(0,0,0,0.05)]">
+              <h2 class="text-headline-md font-headline-md text-on-surface flex items-center gap-2 mb-4">
+                <span class="material-symbols-outlined text-primary text-[20px]">settings</span> Bleed Generation Method
+              </h2>
+              <div class="flex flex-col gap-4">
+                <label class="relative flex cursor-pointer p-4 border border-primary bg-surface-container-low rounded-lg transition-all shadow-sm">
+                  <div class="flex items-start w-full">
+                    <input type="radio" name="bleedMethod" value="mirror" checked class="w-4 h-4 text-primary" onchange="setBleedMethod('mirror')" />
+                    <div class="ml-3 flex flex-col">
+                      <span class="text-body-md font-semibold text-on-surface">Mirror Bleed</span>
+                      <span class="text-body-sm text-on-surface-variant mt-1">Reflects your artwork edges into the bleed area. Best for photos, textures, and busy backgrounds.</span>
+                    </div>
+                  </div>
+                </label>
+                <label class="relative flex cursor-pointer p-4 border border-outline-variant hover:border-outline bg-surface rounded-lg transition-all hover:bg-surface-container-low">
+                  <div class="flex items-start w-full">
+                    <input type="radio" name="bleedMethod" value="pixel" class="w-4 h-4 text-primary" onchange="setBleedMethod('pixel')" />
+                    <div class="ml-3 flex flex-col">
+                      <span class="text-body-md font-semibold text-on-surface">Pixel Bleed</span>
+                      <span class="text-body-sm text-on-surface-variant mt-1">Stretches the outermost pixels outward. Best for flat colors, simple gradients, or designs with a straight edge near the border.</span>
+                    </div>
+                  </div>
+                </label>
+              </div>
+            </div>
+
+            <!-- Zoom View -->
+            <div id="bleedZoomWrap" style="display: none;" class="bg-surface border border-outline-variant rounded-xl p-5 shadow-[0_1px_2px_rgba(0,0,0,0.05)] flex-1 flex flex-col">
+              <h2 class="text-headline-md font-headline-md text-on-surface flex items-center gap-2 mb-4">
+                <span class="material-symbols-outlined text-primary text-[20px]">zoom_in</span> Bleed Edge Magnified
+              </h2>
+              <div class="flex-1 min-h-[200px] border border-outline-variant rounded-lg overflow-hidden relative">
+                <canvas id="bleedZoomCanvas" width="180" height="180" class="w-full h-full"></canvas>
+                <div class="absolute top-2 right-2 bg-surface/90 backdrop-blur-sm border border-outline-variant px-2 py-1 rounded text-label-mono text-on-surface text-[10px] shadow-sm">400%</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right Column: Preview -->
+          <div class="lg:col-span-8 flex flex-col gap-section-gap">
+            <div class="bg-surface border border-outline-variant rounded-xl p-5 shadow-[0_1px_2px_rgba(0,0,0,0.05)] flex flex-col h-full">
+              <div class="flex justify-between items-center mb-4">
+                <h2 class="text-headline-md font-headline-md text-on-surface flex items-center gap-2">
+                  <span class="material-symbols-outlined text-primary text-[20px]">preview</span> Fixed File Preview
+                </h2>
+                <div class="flex gap-4">
+                  <div class="flex items-center gap-2">
+                    <div class="w-3 h-0.5" style="background:#ef4444;"></div>
+                    <span class="text-label-mono text-on-surface-variant text-xs">Bleed Line</span>
+                  </div>
+                  <div class="flex items-center gap-2">
+                    <div class="w-3 h-0.5" style="background:#2563eb;"></div>
+                    <span class="text-label-mono text-on-surface-variant text-xs">Trim Line</span>
+                  </div>
+                  <div class="flex items-center gap-2">
+                    <div class="w-3 h-0.5" style="background:#16a34a;"></div>
+                    <span class="text-label-mono text-on-surface-variant text-xs">Safe Area</span>
+                  </div>
+                  <span id="pageCountLabel2" class="text-label-mono font-label-mono text-on-surface-variant text-xs ml-2"></span>
+                </div>
+              </div>
+              <div class="flex-1 pattern-bg border border-outline-variant rounded-lg overflow-hidden bg-surface-container-low min-h-[620px]">
+                <div id="previewStrip2" class="flex gap-4 overflow-x-auto justify-center h-full items-center p-4"></div>
+              </div>
+            </div>
+
+            <!-- Download Button -->
+            <div class="flex justify-between items-center bg-surface p-4 rounded-xl shadow-sm border border-outline-variant">
+              <div class="flex items-center gap-3">
+                <span class="material-symbols-outlined text-primary" style="font-variation-settings: 'FILL' 1;">check_circle</span>
+                <div>
+                  <p class="text-body-md font-semibold text-on-surface">Ready for Download</p>
+                  <p class="text-body-sm text-on-surface-variant" id="downloadNote"></p>
+                </div>
+              </div>
+              <button class="bg-primary text-on-primary px-8 py-3 rounded-lg font-body-md font-semibold flex items-center gap-2 hover:bg-surface-tint transition-all shadow-md" onclick="downloadFixed()" id="downloadBtn">
+                <span class="material-symbols-outlined">download</span> Download Print-Ready
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script>
+    const API = 'http://127.0.0.1:8000';
+    const productsData = {};
+    let lastReport = null;
+    let lastBaseFixes = [];
+    let lastFixActions = [];
+    let lastBleedMethod = 'mirror';
+    const BLEED_FIX_ACTIONS = ['add_bleed', 'fill_empty_bleed', 'resize_with_bleed'];
+
+    function setStatus(msg) {
+      const btn = document.getElementById('statusBtn');
+      const txt = document.getElementById('statusText');
+      if (msg) {
+        txt.textContent = msg;
+        btn.style.display = 'inline-block';
+      } else {
+        btn.style.display = 'none';
+      }
+    }
+
+    function switchScreen(screen) {
+      document.getElementById('uploadScreen').style.display = screen === 'upload' ? 'block' : 'none';
+      document.getElementById('reportScreen').style.display = screen === 'report' ? 'block' : 'none';
+      document.getElementById('fixesScreen').style.display = screen === 'fixes' ? 'block' : 'none';
+      
+      ['navUpload', 'navReport', 'navFixes'].forEach(id => {
+        const nav = document.getElementById(id);
+        const isActive = id === `nav${screen.charAt(0).toUpperCase() + screen.slice(1)}`;
+        nav.className = isActive
+          ? 'bg-secondary-container text-on-secondary-container font-semibold rounded-lg text-body-sm font-body-sm py-2 px-3 flex items-center gap-3 translate-x-1 duration-150 transition-all cursor-pointer'
+          : 'text-on-surface-variant hover:bg-surface-variant transition-all text-body-sm font-body-sm py-2 px-3 flex items-center gap-3 rounded-lg cursor-pointer';
+      });
+    }
+
+    function onProductChange() {
+      const product = document.getElementById('product').value;
+      document.getElementById('customFields').style.display = product === 'custom' ? 'block' : 'none';
+    }
+
+    function drawBleedZoom(imgUrl, txPct, tyPct) {
+      const canvas = document.getElementById('bleedZoomCanvas');
+      if (!canvas) return;
+      const ctx = canvas.getContext('2d');
+      const img = new Image();
+      img.onload = () => {
+        const cx = (txPct / 100) * img.naturalWidth;
+        const cy = (tyPct / 100) * img.naturalHeight;
+        const cropSize = Math.max(20, Math.round(Math.min(cx, cy) * 2.4));
+        const sx = Math.max(0, Math.round(cx - cropSize / 2));
+        const sy = Math.max(0, Math.round(cy - cropSize / 2));
+        const sw = Math.min(cropSize, img.naturalWidth - sx);
+        const sh = Math.min(cropSize, img.naturalHeight - sy);
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(img, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+      };
+      img.src = imgUrl;
+    }
+
+    async function loadProducts() {
+      try {
+        const res = await fetch(`${API}/products`);
+        Object.assign(productsData, await res.json());
+      } catch (e) {}
+    }
+
+    function getPreviewProduct(productId) {
+      if (productId === 'custom') {
+        const w = parseFloat(document.getElementById('customWidth').value);
+        const h = parseFloat(document.getElementById('customHeight').value);
+        const b = parseFloat(document.getElementById('customBleed').value);
+        if (!isNaN(w) && !isNaN(h) && !isNaN(b)) {
+          return { name: `Custom ${w}"x${h}"`, width: w, height: h, bleed_in: b, safe_margin: b };
+        }
+      }
+      return productsData[productId] || null;
+    }
+
+    function validateCustomDims() {
+      const w = parseFloat(document.getElementById('customWidth').value);
+      const h = parseFloat(document.getElementById('customHeight').value);
+      const b = parseFloat(document.getElementById('customBleed').value);
+      const err = document.getElementById('customError');
+      err.textContent = '';
+      if (isNaN(w) || isNaN(h) || isNaN(b) || w <= 0 || h <= 0 || b < 0) {
+        err.textContent = 'Please enter valid positive dimensions';
+        return false;
+      }
+      if (b > Math.min(w, h) / 2) {
+        err.textContent = 'Bleed is too large for given dimensions';
+        return false;
+      }
+      return true;
+    }
+
+    function appendCustomFields(fd, product) {
+      if (product === 'custom') {
+        fd.append('custom_width', document.getElementById('customWidth').value);
+        fd.append('custom_height', document.getElementById('customHeight').value);
+        fd.append('custom_bleed', document.getElementById('customBleed').value);
+      }
+    }
+
+    async function runPreflight() {
+      const file = document.getElementById('file').files[0];
+      const product = document.getElementById('product').value;
+      if (!file) return alert('Please select a file');
+      if (product === 'custom' && !validateCustomDims()) return;
+
+      setStatus('Running preflight…');
+      document.getElementById('runBtn').disabled = true;
+      lastReport = null;
+      lastBaseFixes = [];
+      lastFixActions = [];
+      lastBleedMethod = 'mirror';
+      document.querySelector('input[name=bleedMethod][value=mirror]').checked = true;
+
+      const fd = new FormData();
+      fd.append('file', file);
+      fd.append('product_id', product);
+      appendCustomFields(fd, product);
+
+      try {
+        const res = await fetch(`${API}/preflight`, { method: 'POST', body: fd });
+        const data = await res.json();
+        if (!res.ok) {
+          setStatus('Error: ' + (data.detail || res.statusText));
+          document.getElementById('runBtn').disabled = false;
+          return;
+        }
+        lastReport = data;
+        const allFixes = [...new Set((data.issues || []).filter(c => c.fix_action).map(c => c.fix_action))];
+        lastBaseFixes = allFixes.filter(a => a !== 'convert_cmyk');
+        lastFixActions = [...lastBaseFixes];
+        const hasBleedFix = lastBaseFixes.some(a => BLEED_FIX_ACTIONS.includes(a));
+        document.getElementById('bleedMethodCard').style.display = hasBleedFix ? 'block' : 'none';
+        document.getElementById('bleedZoomWrap').style.display = hasBleedFix ? 'block' : 'none';
+
+        renderReport(data);
+        setStatus('Generating preview…');
+        await generatePreview();
+        switchScreen('report');
+        setStatus('');
+      } catch (e) {
+        setStatus('Request failed — is the server running on port 8000?');
+      }
+      document.getElementById('runBtn').disabled = false;
+    }
+
+    function renderReport(data) {
+      const ready = data.status === 'ready_to_print';
+      document.getElementById('reportSubtitle').textContent = ready ? 'All checks passed' : `${(data.issues || []).length} issue(s) found`;
+      
+      const summary = document.getElementById('summaryCard');
+      if (ready) {
+        summary.className = 'bg-[#D1FAE5] border border-[#A7F3D0] rounded-xl p-6 mb-8 flex flex-col md:flex-row items-start md:items-center justify-between gap-4';
+        document.getElementById('summaryTitle').textContent = 'Print Ready';
+        document.getElementById('summaryTitle').className = 'text-headline-lg font-headline-lg text-[#059669] mb-1';
+      } else {
+        summary.className = 'bg-error-container/30 border border-error-container rounded-xl p-6 mb-8 flex flex-col md:flex-row items-start md:items-center justify-between gap-4';
+        document.getElementById('summaryTitle').textContent = 'Not Print Ready';
+        document.getElementById('summaryTitle').className = 'text-headline-lg font-headline-lg text-on-background mb-1';
+      }
+
+      let issuesHtml = '';
+      (data.issues || []).forEach(issue => {
+        const isFail = issue.severity === 'fail';
+        const isWarn = issue.severity === 'warning';
+        const statusClass = isFail ? 'bg-[#FEE2E2] text-[#EF4444] border-[#FCA5A5]' : isWarn ? 'bg-[#FEF3C7] text-[#D97706] border-[#FDE68A]' : 'bg-[#D1FAE5] text-[#059669] border-[#A7F3D0]';
+        const statusText = isFail ? 'FAIL' : isWarn ? 'WARN' : 'PASS';
+        const borderClass = isFail ? 'bg-error' : isWarn ? 'bg-[#F59E0B]' : 'bg-[#10B981]';
+        const isOrientationFail = isFail && issue.check === 'orientation' && issue.fix_action === 'fix_orientation';
+        const fixBtn = isOrientationFail
+          ? `<button class="mt-3 bg-primary text-on-primary px-4 py-1.5 rounded-DEFAULT text-body-sm font-body-sm font-semibold hover:bg-surface-tint transition-colors flex items-center gap-1.5" onclick="fixOrientation()">
+               <span class="material-symbols-outlined text-[16px]">rotate_90_degrees_cw</span> Auto-Rotate & Fix
+             </button>`
+          : '';
+        issuesHtml += `
+          <div class="bg-surface border border-outline-variant rounded-lg p-5 flex items-start gap-4 hover:bg-surface-bright transition-colors relative overflow-hidden">
+            <div class="absolute left-0 top-0 bottom-0 w-1 ${borderClass}"></div>
+            <span class="inline-flex items-center justify-center ${statusClass} px-2 py-1 rounded-full text-status-badge font-status-badge uppercase tracking-widest border text-xs shrink-0">${statusText}</span>
+            <div class="flex-1">
+              <h4 class="text-body-md font-body-md font-bold text-on-background mb-1">${issue.check || 'Issue'}</h4>
+              <p class="text-body-sm font-body-sm text-on-surface-variant">${issue.message || ''}</p>
+              ${fixBtn}
+            </div>
+          </div>
+        `;
+      });
+      document.getElementById('issuesList').innerHTML = issuesHtml || '<p class="text-body-md text-on-surface-variant">No issues found.</p>';
+    }
+
+    async function fixOrientation() {
+      if (!lastFixActions.includes('fix_orientation')) lastFixActions.push('fix_orientation');
+      setStatus('Rotating file…');
+      await generatePreview();
+      switchScreen('fixes');
+      setStatus('');
+    }
+
+    async function generatePreview() {
+      const file = document.getElementById('file').files[0];
+      const product = document.getElementById('product').value;
+      if (!file) return;
+
+      const fd = new FormData();
+      fd.append('file', file);
+      fd.append('product_id', product);
+      fd.append('actions', JSON.stringify(lastFixActions));
+      fd.append('bleed_method', lastBleedMethod);
+      appendCustomFields(fd, product);
+
+      try {
+        const res = await fetch(`${API}/preview-pages`, { method: 'POST', body: fd });
+        if (!res.ok) return;
+        const data = await res.json();
+        renderPreview(data.pages || [], product);
+      } catch (e) {}
+    }
+
+    function guideSvgMarkup(tx, ty, tx2, ty2, sx, sy, sx2, sy2) {
+      const mkLen = Math.min(tx, ty) * 0.7;
+      const mkGap = mkLen * 0.15;
+      const BLEED = '#ef4444';  // red
+      const TRIM = '#2563eb';   // blue
+      const SAFE = '#16a34a';   // green
+      return `
+        <!-- Bleed line: outer canvas edge (full bleed extent) -->
+        <rect x="0.5" y="0.5" width="99" height="99" fill="none" stroke="${BLEED}" stroke-width="1" vector-effect="non-scaling-stroke"/>
+        <!-- Trim line -->
+        <rect x="${tx}" y="${ty}" width="${tx2-tx}" height="${ty2-ty}" fill="none" stroke="${TRIM}" stroke-width="0.6" vector-effect="non-scaling-stroke"/>
+        <!-- Safe area line -->
+        <rect x="${sx}" y="${sy}" width="${sx2-sx}" height="${sy2-sy}" fill="none" stroke="${SAFE}" stroke-width="0.6" stroke-dasharray="2 1.5" vector-effect="non-scaling-stroke"/>
+        <!-- Crop marks at trim corners -->
+        <line x1="${tx}" y1="${ty - mkGap}" x2="${tx}" y2="${ty - mkLen}" stroke="#333" stroke-width="0.4" vector-effect="non-scaling-stroke"/>
+        <line x1="${tx - mkGap}" y1="${ty}" x2="${tx - mkLen}" y2="${ty}" stroke="#333" stroke-width="0.4" vector-effect="non-scaling-stroke"/>
+        <line x1="${tx2}" y1="${ty - mkGap}" x2="${tx2}" y2="${ty - mkLen}" stroke="#333" stroke-width="0.4" vector-effect="non-scaling-stroke"/>
+        <line x1="${tx2 + mkGap}" y1="${ty}" x2="${tx2 + mkLen}" y2="${ty}" stroke="#333" stroke-width="0.4" vector-effect="non-scaling-stroke"/>
+        <line x1="${tx}" y1="${ty2 + mkGap}" x2="${tx}" y2="${ty2 + mkLen}" stroke="#333" stroke-width="0.4" vector-effect="non-scaling-stroke"/>
+        <line x1="${tx - mkGap}" y1="${ty2}" x2="${tx - mkLen}" y2="${ty2}" stroke="#333" stroke-width="0.4" vector-effect="non-scaling-stroke"/>
+        <line x1="${tx2}" y1="${ty2 + mkGap}" x2="${tx2}" y2="${ty2 + mkLen}" stroke="#333" stroke-width="0.4" vector-effect="non-scaling-stroke"/>
+        <line x1="${tx2 + mkGap}" y1="${ty2}" x2="${tx2 + mkLen}" y2="${ty2}" stroke="#333" stroke-width="0.4" vector-effect="non-scaling-stroke"/>
+      `;
+    }
+
+    function buildPageCard(imgUrl, fullW, fullH, heightCss, guideHtml, pageLabel) {
+      const card = document.createElement('div');
+      card.className = 'relative flex-shrink-0 bg-surface shadow-sm border border-outline-variant/40 rounded overflow-hidden';
+      card.style.height = heightCss;
+      card.style.maxWidth = '100%';
+      card.style.aspectRatio = `${fullW} / ${fullH}`;
+
+      const img = document.createElement('img');
+      img.src = imgUrl;
+      img.className = 'w-full h-full object-cover';
+      card.appendChild(img);
+
+      const svgNS = 'http://www.w3.org/2000/svg';
+      const svg = document.createElementNS(svgNS, 'svg');
+      svg.setAttribute('viewBox', '0 0 100 100');
+      svg.setAttribute('preserveAspectRatio', 'none');
+      svg.setAttribute('class', 'absolute inset-0 w-full h-full');
+      svg.innerHTML = guideHtml;
+      card.appendChild(svg);
+
+      if (pageLabel) {
+        const label = document.createElement('div');
+        label.className = 'absolute bottom-1 right-1 bg-surface/90 backdrop-blur-sm border border-outline-variant px-1.5 py-0.5 rounded text-label-mono text-on-surface text-[9px] shadow-sm';
+        label.textContent = pageLabel;
+        card.appendChild(label);
+      }
+      return card;
+    }
+
+    function renderPreview(pages, productId) {
+      const p = getPreviewProduct(productId);
+      if (!p || !pages.length) return;
+
+      const fullW = p.width + 2 * p.bleed_in;
+      const fullH = p.height + 2 * p.bleed_in;
+      const tx = (p.bleed_in / fullW) * 100;
+      const ty = (p.bleed_in / fullH) * 100;
+      const tx2 = 100 - tx, ty2 = 100 - ty;
+      const sx = ((p.bleed_in + p.safe_margin) / fullW) * 100;
+      const sy = ((p.bleed_in + p.safe_margin) / fullH) * 100;
+      const sx2 = 100 - sx, sy2 = 100 - sy;
+      const guideHtml = guideSvgMarkup(tx, ty, tx2, ty2, sx, sy, sx2, sy2);
+
+      drawBleedZoom(pages[0], tx, ty);
+
+      const multi = pages.length > 1;
+      const label1 = document.getElementById('pageCountLabel1');
+      const label2 = document.getElementById('pageCountLabel2');
+      const countText = multi ? `${pages.length} pages — scroll to view all` : '';
+      label1.textContent = countText;
+      label2.textContent = countText;
+
+      const strip1 = document.getElementById('previewStrip1');
+      const strip2 = document.getElementById('previewStrip2');
+      strip1.innerHTML = '';
+      strip2.innerHTML = '';
+
+      pages.forEach((url, i) => {
+        const pageLabel = multi ? (pages.length === 2 ? (i === 0 ? 'Front' : 'Back') : `Page ${i + 1}`) : '';
+        strip1.appendChild(buildPageCard(url, fullW, fullH, '100%', guideHtml, pageLabel));
+        strip2.appendChild(buildPageCard(url, fullW, fullH, '100%', guideHtml, pageLabel));
+      });
+    }
+
+    function setBleedMethod(method) {
+      lastBleedMethod = method;
+      setStatus('Updating preview…');
+      generatePreview().then(() => setStatus(''));
+    }
+
+    async function downloadFixed() {
+      const file = document.getElementById('file').files[0];
+      const product = document.getElementById('product').value;
+      if (!file) return;
+
+      document.getElementById('downloadBtn').disabled = true;
+      setStatus('Preparing download…');
+
+      const fd = new FormData();
+      fd.append('file', file);
+      fd.append('product_id', product);
+      fd.append('actions', JSON.stringify(lastFixActions));
+      fd.append('bleed_method', lastBleedMethod);
+      appendCustomFields(fd, product);
+
+      try {
+        const res = await fetch(`${API}/fix`, { method: 'POST', body: fd });
+        if (!res.ok) throw new Error('Download failed');
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'print-ready.' + (blob.type === 'application/pdf' ? 'pdf' : 'png');
+        a.click();
+        URL.revokeObjectURL(url);
+      } catch (e) {
+        alert('Download failed: ' + e.message);
+      }
+      document.getElementById('downloadBtn').disabled = false;
+      setStatus('');
+    }
+
+    document.getElementById('navReport').onclick = () => switchScreen('report');
+    document.getElementById('navFixes').onclick = () => switchScreen('fixes');
+    document.getElementById('navUpload').onclick = () => switchScreen('upload');
+
+    loadProducts();
+  </script>
+</body>
+</html>

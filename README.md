@@ -1,0 +1,85 @@
+# Print Preflight Agent
+
+AI-powered file checking for print websites. Customer uploads a file, the agent
+inspects it against print specifications, explains issues in plain language,
+and auto-fixes what it can.
+
+## What it checks
+
+| Check | Files | Auto-fix |
+|---|---|---|
+| Resolution (effective DPI at print size) | Images, PDF embedded images | ✅ Lanczos upscale |
+| Color mode (RGB vs CMYK) | Images | ✅ CMYK conversion |
+| Bleed (missing bleed area) | Images, PDFs | ✅ Mirror-edge extension |
+| Dimensions (wrong size/proportions) | Images, PDFs | ✅ Resize + center with bleed |
+| Font embedding | PDFs | ✅ Flatten (rasterize at 300 DPI) |
+| Page count | PDFs | ⚠️ Warns only |
+
+## Architecture
+
+```
+engine/products.py    Product catalog (sizes, bleed, DPI requirements)
+engine/preflight.py   Inspection engine — produces structured reports
+engine/fixes.py       Auto-fix engine — upscale, bleed, resize, CMYK, flatten
+engine/agent.py       AI layer — Claude converts report to friendly message
+                      (falls back to templates if no API key)
+api/server.py         FastAPI server — 3 endpoints
+```
+
+## Run locally
+
+```bash
+pip install pymupdf pillow fastapi uvicorn python-multipart
+export ANTHROPIC_API_KEY=sk-...   # optional, enables AI messages
+uvicorn api.server:app --reload --port 8000
+```
+
+## API
+
+**GET /products** — list products and specs
+
+**POST /preflight** — multipart form: `file` + `product_id`
+Returns JSON report + `customer_message` ready to display in your widget.
+
+**POST /fix** — multipart form: `file` + `product_id` + `actions` (JSON array)
+Returns the fixed file as a download. Actions come from the report's
+`fix_action` fields, e.g. `["add_bleed","upscale","convert_cmyk"]`.
+
+## Frontend flow
+
+```
+Customer picks product → uploads file
+        ↓
+POST /preflight
+        ↓
+Show customer_message + issue list
+        ↓
+All fixable? → "Apply fixes" button → POST /fix
+        ↓
+Show preview of fixed file → customer approves
+        ↓
+Stripe checkout → order to vendor
+```
+
+## Adding products
+
+Edit `engine/products.py`. Each product needs: width, height (trim size in
+inches), bleed per side, minimum DPI, safe margin.
+
+## Honest limitations (v1)
+
+- PDF fixing rasterizes the file at 300 DPI. Vector stays sharp enough for
+  small-format products, but for large-format vector jobs route to manual review.
+- Upscaling low-res files improves them but cannot invent detail. The AI
+  message sets this expectation with the customer honestly.
+- CMYK conversion uses a generic profile. For color-critical jobs, add ICC
+  profiles from your print vendor (Pillow supports `ImageCms`).
+- No spot-color / Pantone detection yet.
+- Safe-margin content detection (text too close to trim) is not implemented —
+  candidate for v2 using text-block coordinates from PyMuPDF.
+
+## Deployment
+
+Railway/Render: deploy as Python service, set ANTHROPIC_API_KEY.
+File size limit is 100MB — raise the reverse-proxy limit accordingly.
+Restrict CORS `allow_origins` to your shop domain in production.

@@ -1,0 +1,357 @@
+"""
+Auto-fix engine.
+Applies fixes flagged as auto_fixable by the preflight engine.
+
+Fix actions:
+  fix_orientation    - rotate 90° to match the product's required orientation
+  upscale            - Lanczos upscale image to required DPI
+  add_bleed          - extend edges (mirror) to add bleed area
+  resize_with_bleed  - rescale + center artwork on correct canvas with bleed
+  convert_cmyk       - RGB -> CMYK conversion
+  flatten            - rasterize PDF at high DPI to lock fonts/layout
+"""
+
+import io
+import fitz
+from PIL import Image, ImageOps
+
+try:
+    import numpy as np
+    _HAS_NUMPY = True
+except ImportError:
+    _HAS_NUMPY = False
+
+Image.MAX_IMAGE_PIXELS = 500_000_000
+
+
+# ---------------------------------------------------------------- image fixes
+
+def fix_orientation(img: Image.Image, product: dict) -> Image.Image:
+    """Rotate 90° so the artwork matches the product's required orientation."""
+    trim_w, trim_h = product["width"], product["height"]
+    if trim_w == trim_h:
+        return img
+    expected_portrait = trim_w < trim_h
+    file_portrait = img.width < img.height
+    if expected_portrait == file_portrait:
+        return img
+    return img.transpose(Image.ROTATE_270)  # rotate 90° clockwise
+
+
+def fix_upscale(img: Image.Image, product: dict) -> Image.Image:
+    """Uniformly upscale to meet min DPI without cropping or stretching."""
+    trim_w, trim_h = product["width"], product["height"]
+    if (img.width < img.height) != (trim_w < trim_h) and trim_w != trim_h:
+        trim_w, trim_h = trim_h, trim_w
+    effective_dpi = min(img.width / trim_w, img.height / trim_h)
+    min_dpi = product["min_dpi"]
+    if effective_dpi >= min_dpi:
+        return img
+    scale = min_dpi / effective_dpi
+    return img.resize(
+        (max(1, round(img.width * scale)), max(1, round(img.height * scale))),
+        Image.LANCZOS,
+    )
+
+
+def fix_add_bleed(img: Image.Image, product: dict) -> Image.Image:
+    """Extend edges by mirroring to create bleed. Assumes file is at trim size."""
+    trim_w, trim_h = product["width"], product["height"]
+    if (img.width < img.height) != (trim_w < trim_h):
+        trim_w, trim_h = trim_h, trim_w
+    dpi = img.width / trim_w
+    bleed_px = round(product["bleed"] * dpi)
+    # Mirror-extend the borders — safest generic bleed for photos/flat colors
+    return ImageOps.expand(img, border=bleed_px).paste_mirror(bleed_px) if hasattr(ImageOps, "paste_mirror") else _mirror_bleed(img, bleed_px)
+
+
+def _mirror_bleed(img: Image.Image, b: int) -> Image.Image:
+    w, h = img.size
+    canvas = Image.new(img.mode, (w + 2 * b, h + 2 * b))
+    canvas.paste(img, (b, b))
+    # edges
+    canvas.paste(img.crop((0, 0, w, b)).transpose(Image.FLIP_TOP_BOTTOM), (b, 0))
+    canvas.paste(img.crop((0, h - b, w, h)).transpose(Image.FLIP_TOP_BOTTOM), (b, h + b))
+    canvas.paste(img.crop((0, 0, b, h)).transpose(Image.FLIP_LEFT_RIGHT), (0, b))
+    canvas.paste(img.crop((w - b, 0, w, h)).transpose(Image.FLIP_LEFT_RIGHT), (w + b, b))
+    # corners
+    canvas.paste(img.crop((0, 0, b, b)).transpose(Image.ROTATE_180), (0, 0))
+    canvas.paste(img.crop((w - b, 0, w, b)).transpose(Image.ROTATE_180), (w + b, 0))
+    canvas.paste(img.crop((0, h - b, b, h)).transpose(Image.ROTATE_180), (0, h + b))
+    canvas.paste(img.crop((w - b, h - b, w, h)).transpose(Image.ROTATE_180), (w + b, h + b))
+    return canvas
+
+
+def _edge_extend_bleed(img: Image.Image, b: int) -> Image.Image:
+    """Extend borders by replicating the outermost pixel row/column (no flip)."""
+    w, h = img.size
+    canvas = Image.new(img.mode, (w + 2 * b, h + 2 * b))
+    canvas.paste(img, (b, b))
+    canvas.paste(img.crop((0, 0, w, 1)).resize((w, b)), (b, 0))
+    canvas.paste(img.crop((0, h - 1, w, h)).resize((w, b)), (b, h + b))
+    canvas.paste(img.crop((0, 0, 1, h)).resize((b, h)), (0, b))
+    canvas.paste(img.crop((w - 1, 0, w, h)).resize((b, h)), (w + b, b))
+    # corners: replicate the corner pixel as a solid block
+    canvas.paste(Image.new(img.mode, (b, b), img.getpixel((0, 0))), (0, 0))
+    canvas.paste(Image.new(img.mode, (b, b), img.getpixel((w - 1, 0))), (w + b, 0))
+    canvas.paste(Image.new(img.mode, (b, b), img.getpixel((0, h - 1))), (0, h + b))
+    canvas.paste(Image.new(img.mode, (b, b), img.getpixel((w - 1, h - 1))), (w + b, h + b))
+    return canvas
+
+
+def _extend_bleed(img: Image.Image, b: int, method: str = "mirror") -> Image.Image:
+    """Dispatch to the selected bleed-generation strategy."""
+    if method == "pixel":
+        return _edge_extend_bleed(img, b)
+    return _mirror_bleed(img, b)
+
+
+def _mirror_into_gap(scaled: Image.Image, gap: int, axis: str, edge: str) -> Image.Image:
+    """Extend a thin mirrored edge strip to fill a letterbox gap (background texture only)."""
+    w, h = scaled.size
+    if gap <= 0:
+        return None
+
+    if axis == "x":
+        sw = max(4, min(gap, 16, round(w * 0.008)))
+        if edge == "start":
+            strip = scaled.crop((0, 0, sw, h))
+        else:
+            strip = scaled.crop((w - sw, 0, w, h))
+        strip = strip.transpose(Image.FLIP_LEFT_RIGHT)
+        return strip.resize((gap, h), Image.LANCZOS)
+
+    sh = max(4, min(gap, 16, round(h * 0.008)))
+    if edge == "start":
+        strip = scaled.crop((0, 0, w, sh))
+    else:
+        strip = scaled.crop((0, h - sh, w, h))
+    strip = strip.transpose(Image.FLIP_TOP_BOTTOM)
+    return strip.resize((w, gap), Image.LANCZOS)
+
+
+def _max_fit_scale(iw: int, ih: int, tw: int, th: int) -> float:
+    """Largest uniform scale that fits inside trim without cropping any artwork."""
+    scale_w = tw / iw
+    scale_h = th / ih
+    if ih * scale_w <= th:
+        return scale_w
+    if iw * scale_h <= tw:
+        return scale_h
+    return min(scale_w, scale_h)
+
+
+def _letterbox_to_trim(img: Image.Image, trim_px: tuple) -> Image.Image:
+    """Scale to max-fit inside trim, then mirror-reflect artwork edges into any gaps."""
+    tw, th = trim_px
+    iw, ih = img.size
+    scale = _max_fit_scale(iw, ih, tw, th)
+    new_w = max(1, round(iw * scale))
+    new_h = max(1, round(ih * scale))
+    scaled = img.resize((new_w, new_h), Image.LANCZOS)
+    if new_w == tw and new_h == th:
+        return scaled
+
+    canvas = Image.new(img.mode, (tw, th), scaled.getpixel((0, 0)))
+    ox = (tw - new_w) // 2
+    oy = (th - new_h) // 2
+    canvas.paste(scaled, (ox, oy))
+
+    if ox > 0:
+        canvas.paste(_mirror_into_gap(scaled, ox, "x", "start"), (0, oy))
+        rw = tw - ox - new_w
+        canvas.paste(_mirror_into_gap(scaled, rw, "x", "end"), (ox + new_w, oy))
+    if oy > 0:
+        canvas.paste(_mirror_into_gap(scaled, oy, "y", "start"), (ox, 0))
+        bh = th - oy - new_h
+        canvas.paste(_mirror_into_gap(scaled, bh, "y", "end"), (ox, oy + new_h))
+    return canvas
+
+
+def fix_resize_with_bleed(img: Image.Image, product: dict, bleed_method: str = "mirror") -> Image.Image:
+    """Letterbox artwork to trim size (no crop), then extend bleed using the chosen method."""
+    trim_w, trim_h = product["width"], product["height"]
+    if (img.width < img.height) != (trim_w < trim_h) and trim_w != trim_h:
+        trim_w, trim_h = trim_h, trim_w
+
+    effective_dpi = min(img.width / trim_w, img.height / trim_h)
+    dpi = max(effective_dpi, product["min_dpi"])
+    trim_px = (round(trim_w * dpi), round(trim_h * dpi))
+    letterboxed = _letterbox_to_trim(img, trim_px)
+    bleed_px = round(product["bleed"] * dpi)
+    return _extend_bleed(letterboxed, bleed_px, bleed_method)
+
+
+def fix_fill_empty_bleed(img: Image.Image, product: dict, bleed_method: str = "mirror") -> Image.Image:
+    """File is already at bleed dimensions but bleed zone is blank.
+    Crop to trim, then extend using the chosen method to create real bleed content.
+    """
+    trim_w, trim_h = product["width"], product["height"]
+    full_w = trim_w + 2 * product["bleed"]
+    full_h = trim_h + 2 * product["bleed"]
+    if (img.width < img.height) != (full_w < full_h) and full_w != full_h:
+        trim_w, trim_h = trim_h, trim_w
+        full_w, full_h = full_h, full_w
+
+    dpi = img.width / full_w
+    bleed_px = round(product["bleed"] * dpi)
+
+    # Crop out the empty bleed border to get just the trim area
+    trim_img = img.crop((bleed_px, bleed_px, img.width - bleed_px, img.height - bleed_px))
+    return _extend_bleed(trim_img, bleed_px, bleed_method)
+
+
+def fix_convert_cmyk(img: Image.Image) -> Image.Image:
+    """RGB → CMYK using max-K GCR formula for accurate print color conversion."""
+    if img.mode in ("RGBA", "LA", "P"):
+        bg = Image.new("RGB", img.size, (255, 255, 255))
+        rgba = img.convert("RGBA")
+        bg.paste(rgba, mask=rgba.split()[-1])
+        img = bg
+    elif img.mode != "RGB":
+        img = img.convert("RGB")
+
+    if _HAS_NUMPY:
+        rgb = np.array(img, dtype=np.float32)
+        r, g, b = rgb[..., 0], rgb[..., 1], rgb[..., 2]
+        # max-K GCR: pull out as much black as possible
+        k = 255.0 - np.maximum(np.maximum(r, g), b)
+        denom = 255.0 - k
+        safe = np.where(denom == 0, 1.0, denom)
+        c = np.where(denom == 0, 0.0, (255.0 - r - k) * 255.0 / safe)
+        m = np.where(denom == 0, 0.0, (255.0 - g - k) * 255.0 / safe)
+        y = np.where(denom == 0, 0.0, (255.0 - b - k) * 255.0 / safe)
+        cmyk = np.stack([c, m, y, k], axis=-1).clip(0, 255).astype(np.uint8)
+        return Image.fromarray(cmyk, mode="CMYK")
+
+    return img.convert("CMYK")
+
+
+# ---------------------------------------------------------------- pdf fixes
+
+def fix_pdf(data: bytes, product: dict, actions: list, bleed_method: str = "mirror") -> bytes:
+    """
+    PDF strategy: rasterize at print DPI onto the correct full-bleed canvas.
+    This solves bleed, sizing, and font problems in one pass.
+    Trade-off: vector content becomes raster — at 300+ DPI this is
+    print-acceptable for the vast majority of small-format products.
+    """
+    doc = fitz.open(stream=data, filetype="pdf")
+    dpi = max(product["min_dpi"], 600)
+    full_w_in = product["width"] + 2 * product["bleed"]
+    full_h_in = product["height"] + 2 * product["bleed"]
+
+    needs_orientation_fix = "fix_orientation" in actions
+
+    page = doc[0]
+    pw, ph = page.rect.width / 72, page.rect.height / 72
+    if not needs_orientation_fix and (pw < ph) != (full_w_in < full_h_in) and full_w_in != full_h_in:
+        full_w_in, full_h_in = full_h_in, full_w_in
+
+    out = fitz.open()
+    pages = min(doc.page_count, 2)
+    for i in range(pages):
+        p = doc[i]
+        zoom = dpi / 72.0
+        pix = p.get_pixmap(matrix=fitz.Matrix(zoom, zoom), alpha=False)
+        img = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
+
+        if needs_orientation_fix:
+            img = fix_orientation(img, product)
+
+        needs_resize = "resize_with_bleed" in actions
+        needs_bleed = "add_bleed" in actions
+        needs_fill = "fill_empty_bleed" in actions
+        if needs_resize:
+            img = fix_resize_with_bleed(img, product, bleed_method)
+        elif needs_fill:
+            img = fix_fill_empty_bleed(img, product, bleed_method)
+        elif needs_bleed:
+            img = _extend_bleed(img, round(product["bleed"] * dpi), bleed_method)
+
+        buf = io.BytesIO()
+        actual_dpi = img.width / full_w_in
+        img.save(buf, format="PNG", dpi=(actual_dpi, actual_dpi))
+        buf.seek(0)
+
+        # Use the known target dimensions in inches — don't derive from pixel count
+        w_pt, h_pt = full_w_in * 72, full_h_in * 72
+        new_page = out.new_page(width=w_pt, height=h_pt)
+        new_page.insert_image(new_page.rect, stream=buf.read())
+
+    result = out.tobytes(deflate=True)
+    out.close()
+    doc.close()
+    return result
+
+
+# ---------------------------------------------------------------- entry point
+
+def apply_fixes(data: bytes, filename: str, product_id: str, fix_actions: list,
+                 custom_product: dict = None, bleed_method: str = "mirror") -> tuple:
+    """
+    Returns (fixed_bytes, output_filename, applied_actions)
+    """
+    from .products import get_product
+    if bleed_method not in ("mirror", "pixel"):
+        raise ValueError(f"Unknown bleed_method: {bleed_method}. Must be 'mirror' or 'pixel'.")
+    product = custom_product if custom_product is not None else get_product(product_id)
+    lower = filename.lower()
+    applied = []
+
+    if lower.endswith(".pdf"):
+        fixed = fix_pdf(data, product, fix_actions, bleed_method)
+        applied = [a for a in fix_actions if a in ("add_bleed", "fill_empty_bleed", "resize_with_bleed", "flatten", "fix_orientation")]
+        if not applied:
+            applied = ["flatten"]
+        out_name = filename.rsplit(".", 1)[0] + "_print_ready.pdf"
+        return fixed, out_name, applied
+
+    img = Image.open(io.BytesIO(data))
+    img.load()
+
+    if "fix_orientation" in fix_actions:
+        img = fix_orientation(img, product)
+        applied.append("fix_orientation")
+
+    if "upscale" in fix_actions:
+        img = fix_upscale(img, product)
+        applied.append("upscale")
+
+    if "resize_with_bleed" in fix_actions:
+        img = fix_resize_with_bleed(img, product, bleed_method)
+        applied.append("resize_with_bleed")
+    elif "fill_empty_bleed" in fix_actions:
+        img = fix_fill_empty_bleed(img, product, bleed_method)
+        applied.append("fill_empty_bleed")
+    elif "add_bleed" in fix_actions:
+        img = _extend_bleed(img, round(product["bleed"] * (img.width / product["width"])), bleed_method)
+        applied.append("add_bleed")
+
+    if "convert_cmyk" in fix_actions:
+        img = fix_convert_cmyk(img)
+        applied.append("convert_cmyk")
+
+    dpi = product["min_dpi"]
+    if img.mode == "CMYK":
+        # Embed CMYK image in a PDF at the correct print dimensions
+        full_w_in = product["width"] + 2 * product["bleed"]
+        full_h_in = product["height"] + 2 * product["bleed"]
+        if (img.width < img.height) != (full_w_in < full_h_in) and full_w_in != full_h_in:
+            full_w_in, full_h_in = full_h_in, full_w_in
+        tiff_buf = io.BytesIO()
+        img.save(tiff_buf, format="TIFF", dpi=(dpi, dpi))
+        tiff_buf.seek(0)
+        out_doc = fitz.open()
+        w_pt, h_pt = full_w_in * 72, full_h_in * 72
+        new_page = out_doc.new_page(width=w_pt, height=h_pt)
+        new_page.insert_image(new_page.rect, stream=tiff_buf.read())
+        pdf_bytes = out_doc.tobytes(deflate=True)
+        out_doc.close()
+        out_name = filename.rsplit(".", 1)[0] + "_print_ready.pdf"
+        return pdf_bytes, out_name, applied
+    else:
+        buf = io.BytesIO()
+        out_name = filename.rsplit(".", 1)[0] + "_print_ready.png"
+        img.save(buf, format="PNG", dpi=(dpi, dpi))
+        return buf.getvalue(), out_name, applied
