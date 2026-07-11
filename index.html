@@ -202,11 +202,13 @@
             <div id="customError" class="text-error text-body-sm font-body-sm mt-2"></div>
           </div>
 
-          <div class="border-2 border-dashed border-outline-variant rounded-lg p-12 text-center bg-surface-container-low hover:bg-surface-variant transition-colors cursor-pointer group mb-section-gap" onclick="document.getElementById('file').click()">
+          <div id="dropZone" class="border-2 border-dashed border-outline-variant rounded-lg p-12 text-center bg-surface-container-low hover:bg-surface-variant transition-colors cursor-pointer group mb-section-gap">
             <span class="material-symbols-outlined text-4xl text-outline mb-4 group-hover:text-primary transition-colors">upload_file</span>
             <h3 class="text-headline-md font-headline-md text-on-surface mb-1">Drag & Drop Artwork</h3>
             <p class="text-body-sm font-body-sm text-on-surface-variant mb-4">or click to browse local files</p>
             <p class="text-label-mono font-label-mono text-outline text-xs">Supported: PDF, TIFF, EPS, PNG (Max 500MB)</p>
+            <p id="fileName" class="text-body-sm font-body-sm text-primary mt-3 font-semibold" style="display: none;"></p>
+            <p id="dropError" class="text-error text-body-sm font-body-sm mt-2" style="display: none;"></p>
           </div>
           <input type="file" id="file" accept=".pdf,.tif,.tiff,.eps,.png" style="display: none;" />
 
@@ -709,6 +711,98 @@
     document.getElementById('navReport').onclick = () => switchScreen('report');
     document.getElementById('navFixes').onclick = () => switchScreen('fixes');
     document.getElementById('navUpload').onclick = () => switchScreen('upload');
+
+    // Drag-and-drop + click-to-browse file upload
+    (function setupFileUpload() {
+      const dropZone = document.getElementById('dropZone');
+      const fileInput = document.getElementById('file');
+      const fileNameEl = document.getElementById('fileName');
+      const dropErrorEl = document.getElementById('dropError');
+      const acceptedExts = ['.pdf', '.tif', '.tiff', '.eps', '.png'];
+      let dragDepth = 0;
+
+      function isAcceptedFile(file) {
+        const name = (file.name || '').toLowerCase();
+        return acceptedExts.some(ext => name.endsWith(ext));
+      }
+
+      function showSelectedFile(file) {
+        dropErrorEl.style.display = 'none';
+        dropErrorEl.textContent = '';
+        if (file) {
+          fileNameEl.textContent = file.name;
+          fileNameEl.style.display = 'block';
+        } else {
+          fileNameEl.style.display = 'none';
+          fileNameEl.textContent = '';
+        }
+      }
+
+      function showDropError(msg) {
+        dropErrorEl.textContent = msg;
+        dropErrorEl.style.display = 'block';
+        fileNameEl.style.display = 'none';
+      }
+
+      function assignFile(file) {
+        const dt = new DataTransfer();
+        dt.items.add(file);
+        fileInput.files = dt.files;
+        showSelectedFile(file);
+      }
+
+      function setDragActive(active) {
+        if (active) {
+          dropZone.classList.add('border-primary', 'bg-primary/5');
+          dropZone.classList.remove('border-outline-variant');
+        } else {
+          dropZone.classList.remove('border-primary', 'bg-primary/5');
+          dropZone.classList.add('border-outline-variant');
+        }
+      }
+
+      dropZone.addEventListener('click', () => fileInput.click());
+
+      fileInput.addEventListener('change', () => {
+        const file = fileInput.files[0];
+        if (file) showSelectedFile(file);
+      });
+
+      ['dragenter', 'dragover', 'dragleave', 'drop'].forEach(evt => {
+        dropZone.addEventListener(evt, e => {
+          e.preventDefault();
+          e.stopPropagation();
+        });
+      });
+
+      dropZone.addEventListener('dragenter', () => {
+        dragDepth += 1;
+        setDragActive(true);
+      });
+
+      dropZone.addEventListener('dragleave', () => {
+        dragDepth = Math.max(0, dragDepth - 1);
+        if (dragDepth === 0) setDragActive(false);
+      });
+
+      dropZone.addEventListener('dragover', e => {
+        e.dataTransfer.dropEffect = 'copy';
+        setDragActive(true);
+      });
+
+      dropZone.addEventListener('drop', e => {
+        dragDepth = 0;
+        setDragActive(false);
+        const files = e.dataTransfer && e.dataTransfer.files;
+        if (!files || !files.length) return;
+        const file = files[0];
+        if (!isAcceptedFile(file)) {
+          showDropError('Unsupported file type. Please use PDF, TIFF, EPS, or PNG.');
+          return;
+        }
+        assignFile(file);
+      });
+    })();
 
     loadProducts();
   </script>
