@@ -23,15 +23,39 @@ engine/preflight.py   Inspection engine — produces structured reports
 engine/fixes.py       Auto-fix engine — upscale, bleed, resize, CMYK, flatten
 engine/agent.py       AI layer — Claude converts report to friendly message
                       (falls back to templates if no API key)
-api/server.py         FastAPI server — 3 endpoints
+backend/server.py     FastAPI server — products, preflight, fix, preview
 ```
 
 ## Run locally
 
 ```bash
-pip install pymupdf pillow fastapi uvicorn python-multipart
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
 export ANTHROPIC_API_KEY=sk-...   # optional, enables AI messages
-uvicorn api.server:app --reload --port 8000
+python serve.py
+# open http://127.0.0.1:8000
+```
+
+The UI calls the API on the **same origin** (no hardcoded localhost), so it works after you publish to Vercel/Render/Fly without extra config. To point the UI at a separate API host, open `/?api=https://your-api.example.com`.
+
+## Deploy (Vercel — free Hobby)
+
+Live: https://print-preflight-agent.vercel.app
+
+```bash
+npx vercel build --yes --prod
+npx vercel deploy --prebuilt --prod --yes
+```
+
+`vercel.json` routes all traffic through the FastAPI app in `app.py` (same-origin UI + API). Optional env: `ANTHROPIC_API_KEY`.
+
+## Deploy (Render / Docker)
+
+```bash
+# render.yaml is included — connect the repo at https://dashboard.render.com
+# or run the container yourself:
+docker build -t print-preflight-agent .
+docker run -p 8000:8000 -e ANTHROPIC_API_KEY=sk-... print-preflight-agent
 ```
 
 ## API

@@ -46,3 +46,4 @@ tmp/
 /*.png
 /*.tif
 /*.tiff
+.vercel
