@@ -257,8 +257,8 @@
                 <h3 class="text-body-md font-body-md font-bold text-on-background">File Preview</h3>
                 <span id="pageCountLabel1" class="text-label-mono font-label-mono text-on-surface-variant text-xs"></span>
               </div>
-              <div class="bg-surface-container-low border border-outline-variant/50 rounded mb-4 h-[340px]">
-                <div id="previewStrip1" class="flex gap-2 overflow-x-auto justify-center p-2 h-full"></div>
+              <div class="bg-surface-container-low border border-outline-variant/50 rounded mb-4 h-[340px] overflow-auto">
+                <div id="previewStrip1" class="flex gap-2 overflow-x-auto justify-center items-center p-2 h-full"></div>
               </div>
             </div>
           </div>
@@ -337,8 +337,8 @@
                   <span id="pageCountLabel2" class="text-label-mono font-label-mono text-on-surface-variant text-xs ml-2"></span>
                 </div>
               </div>
-              <div class="flex-1 pattern-bg border border-outline-variant rounded-lg overflow-hidden bg-surface-container-low min-h-[620px]">
-                <div id="previewStrip2" class="flex gap-4 overflow-x-auto justify-center h-full items-center p-4"></div>
+              <div class="flex-1 pattern-bg border border-outline-variant rounded-lg overflow-auto bg-surface-container-low" style="height: min(70vh, 640px); max-height: calc(100vh - 14rem);">
+                <div id="previewStrip2" class="flex gap-4 overflow-x-auto justify-center items-center p-4 h-full w-full"></div>
               </div>
             </div>
 
@@ -362,10 +362,8 @@
   </div>
 
   <script>
-    // Same-origin by default so a published deploy works without localhost.
-    // Override with ?api=https://your-api.example.com if the UI is hosted separately.
-    const API = new URLSearchParams(location.search).get('api')
-      || (location.protocol === 'http:' || location.protocol === 'https:' ? '' : 'http://127.0.0.1:8000');
+    // Always same-origin unless overridden: /?api=https://other-host.example
+    const API = (new URLSearchParams(location.search).get('api') || '').replace(/\/$/, '');
     const productsData = {};
     let lastReport = null;
     let lastBaseFixes = [];
@@ -508,7 +506,7 @@
         switchScreen('report');
         setStatus('');
       } catch (e) {
-        setStatus('Request failed — is the server running on port 8000?');
+        setStatus('Request failed — could not reach the API. Try refreshing, or open https://print-preflight-agent.vercel.app');
       }
       document.getElementById('runBtn').disabled = false;
     }
@@ -609,16 +607,20 @@
       `;
     }
 
-    function buildPageCard(imgUrl, fullW, fullH, heightCss, guideHtml, pageLabel) {
+    function buildPageCard(imgUrl, fullW, fullH, guideHtml, pageLabel) {
       const card = document.createElement('div');
       card.className = 'relative flex-shrink-0 bg-surface shadow-sm border border-outline-variant/40 rounded overflow-hidden';
-      card.style.height = heightCss;
+      // Fit entirely inside the preview pane (no clipping) — constrained by both axes.
       card.style.maxWidth = '100%';
+      card.style.maxHeight = '100%';
+      card.style.width = 'auto';
+      card.style.height = 'auto';
       card.style.aspectRatio = `${fullW} / ${fullH}`;
 
       const img = document.createElement('img');
       img.src = imgUrl;
-      img.className = 'w-full h-full object-cover';
+      img.className = 'block w-full h-full object-contain';
+      img.style.aspectRatio = `${fullW} / ${fullH}`;
       card.appendChild(img);
 
       const svgNS = 'http://www.w3.org/2000/svg';
@@ -668,9 +670,47 @@
 
       pages.forEach((url, i) => {
         const pageLabel = multi ? (pages.length === 2 ? (i === 0 ? 'Front' : 'Back') : `Page ${i + 1}`) : '';
-        strip1.appendChild(buildPageCard(url, fullW, fullH, '100%', guideHtml, pageLabel));
-        strip2.appendChild(buildPageCard(url, fullW, fullH, '100%', guideHtml, pageLabel));
+        strip1.appendChild(buildPageCard(url, fullW, fullH, guideHtml, pageLabel));
+        strip2.appendChild(buildPageCard(url, fullW, fullH, guideHtml, pageLabel));
       });
+
+      // After images load, size each card to fit its strip without cropping.
+      [strip1, strip2].forEach(strip => {
+        strip.querySelectorAll('img').forEach(img => {
+          const fit = () => fitPreviewCard(img.parentElement, strip);
+          if (img.complete) fit();
+          else img.addEventListener('load', fit, { once: true });
+        });
+        // Re-fit on strip resize (window / layout changes)
+        if (!strip._previewFitObs) {
+          strip._previewFitObs = new ResizeObserver(() => {
+            strip.querySelectorAll(':scope > div').forEach(card => fitPreviewCard(card, strip));
+          });
+          strip._previewFitObs.observe(strip);
+        }
+      });
+    }
+
+    function fitPreviewCard(card, strip) {
+      if (!card || !strip) return;
+      const m = String(card.style.aspectRatio || '').match(/([\d.]+)\s*\/\s*([\d.]+)/);
+      if (!m) return;
+      const ratio = parseFloat(m[1]) / parseFloat(m[2]);
+      if (!ratio || !isFinite(ratio)) return;
+
+      const padX = 32, padY = 32;
+      const availW = Math.max(80, strip.clientWidth - padX);
+      const availH = Math.max(80, strip.clientHeight - padY);
+      let w = availW;
+      let h = w / ratio;
+      if (h > availH) {
+        h = availH;
+        w = h * ratio;
+      }
+      card.style.width = Math.floor(w) + 'px';
+      card.style.height = Math.floor(h) + 'px';
+      card.style.maxWidth = '100%';
+      card.style.maxHeight = '100%';
     }
 
     function setBleedMethod(method) {
