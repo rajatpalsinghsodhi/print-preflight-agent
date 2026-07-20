@@ -130,9 +130,17 @@ async def preview_pages(
             fixed_bytes, out_name, _ = apply_fixes(
                 data, file.filename, product_id, action_list,
                 custom_product=custom_product, bleed_method=bleed_method,
+                preview_mode=True,
             )
         except ValueError as e:
             raise HTTPException(400, str(e))
+        except MemoryError:
+            raise HTTPException(
+                413,
+                "Preview too large to render on this server. Try a smaller export or lower custom dimensions.",
+            )
+        except Exception as e:
+            raise HTTPException(500, f"Preview failed: {e}")
     else:
         fixed_bytes, out_name = data, file.filename
 
@@ -166,9 +174,15 @@ async def preview_image(
             fixed_bytes, out_name, _ = apply_fixes(
                 data, file.filename, product_id, action_list,
                 custom_product=custom_product, bleed_method=bleed_method,
+                preview_mode=True,
             )
         except ValueError as e:
             raise HTTPException(400, str(e))
+        except MemoryError:
+            raise HTTPException(
+                413,
+                "Preview too large to render on this server. Try a smaller export or lower custom dimensions.",
+            )
     else:
         fixed_bytes, out_name = data, file.filename
 
@@ -236,6 +250,12 @@ async def fix(
         )
     except ValueError as e:
         raise HTTPException(400, str(e))
+    except MemoryError:
+        raise HTTPException(
+            413,
+            "File too large to process at full resolution on this server. "
+            "Try exporting at a lower resolution or use a smaller physical size.",
+        )
 
     media = "application/pdf" if out_name.endswith(".pdf") else (
         "image/tiff" if out_name.endswith(".tif") else "image/png")

@@ -89,6 +89,6 @@ def build_custom_product(width: float, height: float, bleed: float) -> dict:
     return {
         "name": f'Custom {width:g}"x{height:g}"',
         "width": width, "height": height, "bleed": bleed,
-        "min_dpi": 300,
+        "min_dpi": 100 if width * height > 200 else (150 if width * height > 50 else 300),
         "safe_margin": bleed,
     }

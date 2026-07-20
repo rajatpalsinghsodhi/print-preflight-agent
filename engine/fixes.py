@@ -23,8 +23,28 @@ except ImportError:
 
 Image.MAX_IMAGE_PIXELS = 500_000_000
 
+MAX_FIX_PIXELS = 20_000_000       # ~20 MP cap for /fix output
+MAX_PREVIEW_PIXELS = 4_000_000    # ~4 MP cap for on-screen preview
+MIN_RASTER_DPI = 36.0
 
-# ---------------------------------------------------------------- image fixes
+
+def _cap_dpi(full_w_in: float, full_h_in: float, target_dpi: float, max_pixels: int) -> float:
+    """Reduce DPI so the full-bleed canvas stays within max_pixels."""
+    if full_w_in <= 0 or full_h_in <= 0 or max_pixels <= 0:
+        return target_dpi
+    pixels = (full_w_in * target_dpi) * (full_h_in * target_dpi)
+    if pixels <= max_pixels:
+        return target_dpi
+    scale = (max_pixels / pixels) ** 0.5
+    return max(MIN_RASTER_DPI, target_dpi * scale)
+
+
+def _choose_raster_dpi(page_w_in: float, page_h_in: float, out_w_in: float, out_h_in: float,
+                       target_dpi: float, max_pixels: int) -> float:
+    """Pick a raster DPI that fits both the source page and target canvas in memory."""
+    src_cap = _cap_dpi(page_w_in, page_h_in, target_dpi, max_pixels)
+    out_cap = _cap_dpi(out_w_in, out_h_in, target_dpi, max_pixels)
+    return max(MIN_RASTER_DPI, min(target_dpi, src_cap, out_cap))
 
 def fix_orientation(img: Image.Image, product: dict) -> Image.Image:
     """Rotate 90° so the artwork matches the product's required orientation."""
@@ -168,14 +188,19 @@ def _letterbox_to_trim(img: Image.Image, trim_px: tuple) -> Image.Image:
     return canvas
 
 
-def fix_resize_with_bleed(img: Image.Image, product: dict, bleed_method: str = "mirror") -> Image.Image:
+def fix_resize_with_bleed(img: Image.Image, product: dict, bleed_method: str = "mirror",
+                          max_pixels: int = None, allow_upscale: bool = True) -> Image.Image:
     """Letterbox artwork to trim size (no crop), then extend bleed using the chosen method."""
     trim_w, trim_h = product["width"], product["height"]
     if (img.width < img.height) != (trim_w < trim_h) and trim_w != trim_h:
         trim_w, trim_h = trim_h, trim_w
 
     effective_dpi = min(img.width / trim_w, img.height / trim_h)
-    dpi = max(effective_dpi, product["min_dpi"])
+    dpi = max(effective_dpi, product["min_dpi"]) if allow_upscale else effective_dpi
+    full_w = trim_w + 2 * product["bleed"]
+    full_h = trim_h + 2 * product["bleed"]
+    if max_pixels:
+        dpi = min(dpi, _cap_dpi(full_w, full_h, dpi, max_pixels))
     trim_px = (round(trim_w * dpi), round(trim_h * dpi))
     letterboxed = _letterbox_to_trim(img, trim_px)
     bleed_px = round(product["bleed"] * dpi)
@@ -229,7 +254,8 @@ def fix_convert_cmyk(img: Image.Image) -> Image.Image:
 
 # ---------------------------------------------------------------- pdf fixes
 
-def fix_pdf(data: bytes, product: dict, actions: list, bleed_method: str = "mirror") -> bytes:
+def fix_pdf(data: bytes, product: dict, actions: list, bleed_method: str = "mirror",
+            max_pixels: int = MAX_FIX_PIXELS, allow_upscale: bool = True) -> bytes:
     """
     PDF strategy: rasterize at print DPI onto the correct full-bleed canvas.
     This solves bleed, sizing, and font problems in one pass.
@@ -237,7 +263,7 @@ def fix_pdf(data: bytes, product: dict, actions: list, bleed_method: str = "mirr
     print-acceptable for the vast majority of small-format products.
     """
     doc = fitz.open(stream=data, filetype="pdf")
-    dpi = max(product["min_dpi"], 600)
+    target_dpi = float(product["min_dpi"])
     full_w_in = product["width"] + 2 * product["bleed"]
     full_h_in = product["height"] + 2 * product["bleed"]
 
@@ -252,6 +278,9 @@ def fix_pdf(data: bytes, product: dict, actions: list, bleed_method: str = "mirr
     pages = min(doc.page_count, 2)
     for i in range(pages):
         p = doc[i]
+        page_w_in = p.rect.width / 72
+        page_h_in = p.rect.height / 72
+        dpi = _choose_raster_dpi(page_w_in, page_h_in, full_w_in, full_h_in, target_dpi, max_pixels)
         zoom = dpi / 72.0
         pix = p.get_pixmap(matrix=fitz.Matrix(zoom, zoom), alpha=False)
         img = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
@@ -263,11 +292,14 @@ def fix_pdf(data: bytes, product: dict, actions: list, bleed_method: str = "mirr
         needs_bleed = "add_bleed" in actions
         needs_fill = "fill_empty_bleed" in actions
         if needs_resize:
-            img = fix_resize_with_bleed(img, product, bleed_method)
+            img = fix_resize_with_bleed(
+                img, product, bleed_method, max_pixels=max_pixels, allow_upscale=allow_upscale,
+            )
         elif needs_fill:
             img = fix_fill_empty_bleed(img, product, bleed_method)
         elif needs_bleed:
-            img = _extend_bleed(img, round(product["bleed"] * dpi), bleed_method)
+            bleed_px = round(product["bleed"] * dpi)
+            img = _extend_bleed(img, bleed_px, bleed_method)
 
         buf = io.BytesIO()
         actual_dpi = img.width / full_w_in
@@ -288,7 +320,8 @@ def fix_pdf(data: bytes, product: dict, actions: list, bleed_method: str = "mirr
 # ---------------------------------------------------------------- entry point
 
 def apply_fixes(data: bytes, filename: str, product_id: str, fix_actions: list,
-                 custom_product: dict = None, bleed_method: str = "mirror") -> tuple:
+                 custom_product: dict = None, bleed_method: str = "mirror",
+                 preview_mode: bool = False) -> tuple:
     """
     Returns (fixed_bytes, output_filename, applied_actions)
     """
@@ -298,9 +331,14 @@ def apply_fixes(data: bytes, filename: str, product_id: str, fix_actions: list,
     product = custom_product if custom_product is not None else get_product(product_id)
     lower = filename.lower()
     applied = []
+    max_pixels = MAX_PREVIEW_PIXELS if preview_mode else MAX_FIX_PIXELS
+    allow_upscale = not preview_mode
 
     if lower.endswith(".pdf"):
-        fixed = fix_pdf(data, product, fix_actions, bleed_method)
+        fixed = fix_pdf(
+            data, product, fix_actions, bleed_method,
+            max_pixels=max_pixels, allow_upscale=allow_upscale,
+        )
         applied = [a for a in fix_actions if a in ("add_bleed", "fill_empty_bleed", "resize_with_bleed", "flatten", "fix_orientation")]
         if not applied:
             applied = ["flatten"]
@@ -319,7 +357,9 @@ def apply_fixes(data: bytes, filename: str, product_id: str, fix_actions: list,
         applied.append("upscale")
 
     if "resize_with_bleed" in fix_actions:
-        img = fix_resize_with_bleed(img, product, bleed_method)
+        img = fix_resize_with_bleed(
+            img, product, bleed_method, max_pixels=max_pixels, allow_upscale=allow_upscale,
+        )
         applied.append("resize_with_bleed")
     elif "fill_empty_bleed" in fix_actions:
         img = fix_fill_empty_bleed(img, product, bleed_method)
