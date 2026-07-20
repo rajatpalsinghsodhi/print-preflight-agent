@@ -42,47 +42,45 @@ The UI calls the API on the **same origin** (no hardcoded localhost), so it work
 
 App limit is **500MB** (UI + `MAX_FILE_SIZE` in `backend/server.py`).
 
-| Host | Large uploads | Credit card |
+| Host | Large uploads | Truly free (no card / $0) |
 |---|---|---|
-| **Hugging Face Spaces (Docker)** | Best free option — more RAM than Render Free | Usually **not** required |
-| **Render (Docker)** | Yes in theory | May force a card even on Free |
-| **Vercel Hobby** | No — hard ~4.5MB body limit | Not required |
+| **Vercel Hobby** | No — ~4.5MB body limit | Yes — live now |
+| **Render Free** | Yes in theory | Often still asks for a card |
+| **Hugging Face Docker Spaces** | Would work | **Paid** now (Docker/Gradio) |
+| **Koyeb** | Yes | **Paid** for new accounts (Pro ~$29/mo + compute) |
 
-For a **live** site that can take big print files **without paying**, use **Hugging Face Spaces** (below). Keep Vercel only for tiny demos.
+There is currently **no reliable free host** that accepts big print uploads without a card. Pick one:
 
-## Deploy live without a card (Hugging Face Spaces)
-
-1. Open [Create a new Space](https://huggingface.co/new-space) (free account).
-2. **Space name:** `print-preflight-agent` (or anything).
-3. **SDK:** **Docker**.
-4. Create the Space, then **Settings → Repository → connect your GitHub repo**  
-   `rajatpalsinghsodhi/print-preflight-agent`  
-   (or push this repo into the Space git remote).
-5. In Space **Settings → Variables**, add:
-   - `PORT` = `7860`
-6. Wait for the build. Your live URL will look like:  
-   `https://<your-username>-print-preflight-agent.hf.space`
-
-Optional: add secret `ANTHROPIC_API_KEY` for AI messages.
-
-Free CPU Spaces typically have **much more RAM** than Render Free (512 MB), which matters for large PDFs.
+1. **Live + free:** keep [Vercel](https://print-preflight-agent.vercel.app) for files under ~4.5MB  
+2. **Live + large files:** pay for a small always-on host (Render Starter ~$7/mo, or Koyeb Pro)  
+3. **Large files + $0:** run `python3 serve.py` on your machine
 
 ## Deploy (Vercel — free Hobby, small files only)
 
-Live (small files only): https://print-preflight-agent.vercel.app
+Live: https://print-preflight-agent.vercel.app
 
 ```bash
 npx vercel build --yes --prod
 npx vercel deploy --prebuilt --prod --yes
 ```
 
-`vercel.json` routes all traffic through the FastAPI app in `app.py` (same-origin UI + API). Optional env: `ANTHROPIC_API_KEY`.
+Optional env: `ANTHROPIC_API_KEY`.
 
-## Deploy (Render / Docker) — only if Free works without a card
+## Deploy (Koyeb — paid for new accounts)
 
-One-click: [Deploy to Render](https://render.com/deploy?repo=https://github.com/rajatpalsinghsodhi/print-preflight-agent)
+If you already have Koyeb access:
 
-If Render asks for a card with Free selected, **skip it** — use Hugging Face Spaces instead.
+1. New Service → GitHub → `rajatpalsinghsodhi/print-preflight-agent`
+2. Builder: **Dockerfile**
+3. Exposed port: **8000** (HTTP) — **not 7860** (7860 was Hugging Face only)
+4. Env: `PORT=8000` (Koyeb usually sets this from the exposed port)
+5. Deploy → use the `*.koyeb.app` URL
+
+## Deploy (Render — Free may still demand a card)
+
+[Deploy to Render](https://render.com/deploy?repo=https://github.com/rajatpalsinghsodhi/print-preflight-agent)
+
+If Free is selected and it still asks for a card, use a paid Starter instance or skip Render.
 
 ```bash
 docker build -t print-preflight-agent .
