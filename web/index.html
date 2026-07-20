@@ -206,7 +206,7 @@
             <span class="material-symbols-outlined text-4xl text-outline mb-4 group-hover:text-primary transition-colors">upload_file</span>
             <h3 class="text-headline-md font-headline-md text-on-surface mb-1">Drag & Drop Artwork</h3>
             <p class="text-body-sm font-body-sm text-on-surface-variant mb-4">or click to browse local files</p>
-            <p class="text-label-mono font-label-mono text-outline text-xs">Supported: PDF, TIFF, EPS, PNG · Live host max ~4 MB per upload</p>
+            <p class="text-label-mono font-label-mono text-outline text-xs">Supported: PDF, TIFF, EPS, PNG (Max 500MB)</p>
             <p id="fileName" class="text-body-sm font-body-sm text-primary mt-3 font-semibold" style="display: none;"></p>
             <p id="dropError" class="text-error text-body-sm font-body-sm mt-2" style="display: none;"></p>
           </div>
@@ -364,8 +364,7 @@
   <script>
     // Always same-origin unless overridden: /?api=https://other-host.example
     const API = (new URLSearchParams(location.search).get('api') || '').replace(/\/$/, '');
-    // Vercel Hobby serverless payload limit is ~4.5MB; leave headroom for multipart wrappers.
-    const MAX_UPLOAD_BYTES = 4 * 1024 * 1024;
+    const MAX_UPLOAD_BYTES = 500 * 1024 * 1024;
     const productsData = {};
     let lastReport = null;
     let lastBaseFixes = [];
@@ -382,7 +381,7 @@
     function explainHttpError(status, text) {
       const t = (text || '').toLowerCase();
       if (status === 413 || t.includes('payload_too_large') || t.includes('entity too large')) {
-        return `File is too large for the live free host (max ~${formatBytes(MAX_UPLOAD_BYTES)}). Export a smaller PDF/PNG, or compress the file and try again.`;
+        return `Upload rejected as too large (HTTP 413). If you are on a host with a small request limit, try a smaller export or a host that allows up to ${formatBytes(MAX_UPLOAD_BYTES)}.`;
       }
       if (status === 504 || status === 524) return 'The request timed out. Try a smaller file.';
       if (status >= 500) return 'Server error while processing the file. Try again, or use a smaller file.';
@@ -403,46 +402,14 @@
       return data;
     }
 
-    async function maybeCompressImage(file) {
-      if (file.size <= MAX_UPLOAD_BYTES) return file;
-      const type = (file.type || '').toLowerCase();
-      const name = (file.name || '').toLowerCase();
-      const isRaster = type.startsWith('image/') || /\.(png|jpe?g|webp)$/i.test(name);
-      if (!isRaster || type.includes('tiff') || name.endsWith('.tif') || name.endsWith('.tiff') || name.endsWith('.pdf') || name.endsWith('.eps')) {
-        return file; // can't safely recompress these in-browser
-      }
-      try {
-        const bitmap = await createImageBitmap(file);
-        let w = bitmap.width, h = bitmap.height;
-        const maxSide = 3500;
-        if (Math.max(w, h) > maxSide) {
-          const s = maxSide / Math.max(w, h);
-          w = Math.round(w * s); h = Math.round(h * s);
-        }
-        const canvas = document.createElement('canvas');
-        canvas.width = w; canvas.height = h;
-        canvas.getContext('2d').drawImage(bitmap, 0, 0, w, h);
-        bitmap.close();
-        for (const q of [0.85, 0.7, 0.55, 0.4]) {
-          const blob = await new Promise(r => canvas.toBlob(r, 'image/jpeg', q));
-          if (blob && blob.size <= MAX_UPLOAD_BYTES) {
-            return new File([blob], file.name.replace(/\.\w+$/, '') + '_compressed.jpg', { type: 'image/jpeg' });
-          }
-        }
-      } catch (_) {}
-      return file;
-    }
-
     async function prepareUploadFile(file) {
       if (!file) throw new Error('Please select a file');
-      let out = await maybeCompressImage(file);
-      if (out.size > MAX_UPLOAD_BYTES) {
+      if (file.size > MAX_UPLOAD_BYTES) {
         throw new Error(
-          `This file is ${formatBytes(out.size)}. The live free host only accepts uploads up to ~${formatBytes(MAX_UPLOAD_BYTES)}. ` +
-          `Please export a smaller file (flatten/compress PDF, or save PNG/JPG under 4 MB) and try again.`
+          `This file is ${formatBytes(file.size)}. Maximum upload size is ${formatBytes(MAX_UPLOAD_BYTES)}.`
         );
       }
-      return out;
+      return file;
     }
 
     function setStatus(msg) {
@@ -555,9 +522,6 @@
 
       try {
         const file = await prepareUploadFile(fileInput);
-        if (file !== fileInput) {
-          setStatus(`Compressed upload to ${formatBytes(file.size)}…`);
-        }
         const fd = new FormData();
         fd.append('file', file);
         fd.append('product_id', product);

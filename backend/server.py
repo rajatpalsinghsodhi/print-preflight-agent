@@ -35,7 +35,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-MAX_FILE_SIZE = 100 * 1024 * 1024  # 100 MB
+MAX_FILE_SIZE = 500 * 1024 * 1024  # 500 MB
 
 
 def _resolve_custom_product(product_id: str, custom_width, custom_height, custom_bleed):
@@ -116,7 +116,7 @@ async def preview_pages(
 ):
     data = await file.read()
     if len(data) > MAX_FILE_SIZE:
-        raise HTTPException(413, "File too large")
+        raise HTTPException(413, "File too large (max 500MB)")
     action_list = json.loads(actions)
     lower = file.filename.lower()
 
@@ -152,7 +152,7 @@ async def preview_image(
 ):
     data = await file.read()
     if len(data) > MAX_FILE_SIZE:
-        raise HTTPException(413, "File too large")
+        raise HTTPException(413, "File too large (max 500MB)")
     action_list = json.loads(actions)
     lower = file.filename.lower()
 
@@ -202,7 +202,7 @@ async def preflight(
 ):
     data = await file.read()
     if len(data) > MAX_FILE_SIZE:
-        raise HTTPException(413, "File too large (max 100MB)")
+        raise HTTPException(413, "File too large (max 500MB)")
     try:
         custom_product = _resolve_custom_product(product_id, custom_width, custom_height, custom_bleed)
         report = run_preflight(data, file.filename, product_id, custom_product=custom_product)
@@ -226,7 +226,7 @@ async def fix(
 ):
     data = await file.read()
     if len(data) > MAX_FILE_SIZE:
-        raise HTTPException(413, "File too large (max 100MB)")
+        raise HTTPException(413, "File too large (max 500MB)")
     try:
         action_list = json.loads(actions)
         custom_product = _resolve_custom_product(product_id, custom_width, custom_height, custom_bleed)

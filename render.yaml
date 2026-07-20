@@ -3,10 +3,14 @@ services:
     name: print-preflight-agent
     runtime: docker
     plan: free
+    region: oregon
     autoDeploy: true
     healthCheckPath: /
+    dockerCommand: python serve.py
     envVars:
       - key: HOST
         value: 0.0.0.0
+      - key: PORT
+        value: "8000"
       - key: ANTHROPIC_API_KEY
         sync: false

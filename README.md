@@ -38,9 +38,20 @@ python serve.py
 
 The UI calls the API on the **same origin** (no hardcoded localhost), so it works after you publish to Vercel/Render/Fly without extra config. To point the UI at a separate API host, open `/?api=https://your-api.example.com`.
 
+## Upload size
+
+App limit is **500MB** (UI + `MAX_FILE_SIZE` in `backend/server.py`).
+
+| Host | Large uploads |
+|---|---|
+| **Render (Docker)** | Yes — free Docker web service can accept up to the app limit |
+| **Vercel Hobby** | No — hard ~4.5MB request body limit; large files return HTTP 413 |
+
+For 500MB uploads live, deploy with Render (see below), not Vercel.
+
 ## Deploy (Vercel — free Hobby)
 
-Live: https://print-preflight-agent.vercel.app
+Live (small files only): https://print-preflight-agent.vercel.app
 
 ```bash
 npx vercel build --yes --prod
@@ -49,14 +60,21 @@ npx vercel deploy --prebuilt --prod --yes
 
 `vercel.json` routes all traffic through the FastAPI app in `app.py` (same-origin UI + API). Optional env: `ANTHROPIC_API_KEY`.
 
-## Deploy (Render / Docker)
+**Do not rely on Vercel for large print files** — use Render for 500MB support.
+
+## Deploy (Render / Docker) — recommended for large uploads
+
+One-click: [Deploy to Render](https://render.com/deploy?repo=https://github.com/rajatpalsinghsodhi/print-preflight-agent)
+
+Or connect the repo in the [Render dashboard](https://dashboard.render.com) — `render.yaml` defines a free Docker web service (`python serve.py`, health check `/`).
 
 ```bash
-# render.yaml is included — connect the repo at https://dashboard.render.com
-# or run the container yourself:
+# Or run the container yourself:
 docker build -t print-preflight-agent .
 docker run -p 8000:8000 -e ANTHROPIC_API_KEY=sk-... print-preflight-agent
 ```
+
+Set `ANTHROPIC_API_KEY` in the Render dashboard (optional; enables AI messages).
 
 ## API
 
@@ -102,8 +120,9 @@ inches), bleed per side, minimum DPI, safe margin.
 - Safe-margin content detection (text too close to trim) is not implemented —
   candidate for v2 using text-block coordinates from PyMuPDF.
 
-## Deployment
+## Deployment notes
 
-Railway/Render: deploy as Python service, set ANTHROPIC_API_KEY.
-File size limit is 100MB — raise the reverse-proxy limit accordingly.
-Restrict CORS `allow_origins` to your shop domain in production.
+Railway/Render: deploy as a Docker/Python service, set `ANTHROPIC_API_KEY`.
+App file size limit is **500MB**. Vercel Hobby cannot accept that body size —
+use Render (or similar Docker host) for large uploads. Restrict CORS
+`allow_origins` to your shop domain in production.
