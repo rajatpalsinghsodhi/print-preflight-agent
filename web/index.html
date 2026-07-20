@@ -206,7 +206,7 @@
             <span class="material-symbols-outlined text-4xl text-outline mb-4 group-hover:text-primary transition-colors">upload_file</span>
             <h3 class="text-headline-md font-headline-md text-on-surface mb-1">Drag & Drop Artwork</h3>
             <p class="text-body-sm font-body-sm text-on-surface-variant mb-4">or click to browse local files</p>
-            <p class="text-label-mono font-label-mono text-outline text-xs">Supported: PDF, TIFF, EPS, PNG (Max 500MB)</p>
+            <p class="text-label-mono font-label-mono text-outline text-xs">Supported: PDF, TIFF, EPS, PNG · Live host max ~4 MB per upload</p>
             <p id="fileName" class="text-body-sm font-body-sm text-primary mt-3 font-semibold" style="display: none;"></p>
             <p id="dropError" class="text-error text-body-sm font-body-sm mt-2" style="display: none;"></p>
           </div>
@@ -364,12 +364,86 @@
   <script>
     // Always same-origin unless overridden: /?api=https://other-host.example
     const API = (new URLSearchParams(location.search).get('api') || '').replace(/\/$/, '');
+    // Vercel Hobby serverless payload limit is ~4.5MB; leave headroom for multipart wrappers.
+    const MAX_UPLOAD_BYTES = 4 * 1024 * 1024;
     const productsData = {};
     let lastReport = null;
     let lastBaseFixes = [];
     let lastFixActions = [];
     let lastBleedMethod = 'mirror';
     const BLEED_FIX_ACTIONS = ['add_bleed', 'fill_empty_bleed', 'resize_with_bleed'];
+
+    function formatBytes(n) {
+      if (n < 1024) return n + ' B';
+      if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
+      return (n / (1024 * 1024)).toFixed(1) + ' MB';
+    }
+
+    function explainHttpError(status, text) {
+      const t = (text || '').toLowerCase();
+      if (status === 413 || t.includes('payload_too_large') || t.includes('entity too large')) {
+        return `File is too large for the live free host (max ~${formatBytes(MAX_UPLOAD_BYTES)}). Export a smaller PDF/PNG, or compress the file and try again.`;
+      }
+      if (status === 504 || status === 524) return 'The request timed out. Try a smaller file.';
+      if (status >= 500) return 'Server error while processing the file. Try again, or use a smaller file.';
+      return text || ('HTTP ' + status);
+    }
+
+    async function readApiJson(res) {
+      const text = await res.text();
+      let data = null;
+      try { data = text ? JSON.parse(text) : null; } catch (_) {}
+      if (!res.ok) {
+        const detail = data && (data.detail || data.message);
+        const msg = typeof detail === 'string' ? detail
+          : (Array.isArray(detail) ? detail.map(d => d.msg || JSON.stringify(d)).join('; ') : null);
+        throw new Error(explainHttpError(res.status, msg || text));
+      }
+      if (data === null && text) throw new Error('Unexpected response from API. Try refreshing.');
+      return data;
+    }
+
+    async function maybeCompressImage(file) {
+      if (file.size <= MAX_UPLOAD_BYTES) return file;
+      const type = (file.type || '').toLowerCase();
+      const name = (file.name || '').toLowerCase();
+      const isRaster = type.startsWith('image/') || /\.(png|jpe?g|webp)$/i.test(name);
+      if (!isRaster || type.includes('tiff') || name.endsWith('.tif') || name.endsWith('.tiff') || name.endsWith('.pdf') || name.endsWith('.eps')) {
+        return file; // can't safely recompress these in-browser
+      }
+      try {
+        const bitmap = await createImageBitmap(file);
+        let w = bitmap.width, h = bitmap.height;
+        const maxSide = 3500;
+        if (Math.max(w, h) > maxSide) {
+          const s = maxSide / Math.max(w, h);
+          w = Math.round(w * s); h = Math.round(h * s);
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = w; canvas.height = h;
+        canvas.getContext('2d').drawImage(bitmap, 0, 0, w, h);
+        bitmap.close();
+        for (const q of [0.85, 0.7, 0.55, 0.4]) {
+          const blob = await new Promise(r => canvas.toBlob(r, 'image/jpeg', q));
+          if (blob && blob.size <= MAX_UPLOAD_BYTES) {
+            return new File([blob], file.name.replace(/\.\w+$/, '') + '_compressed.jpg', { type: 'image/jpeg' });
+          }
+        }
+      } catch (_) {}
+      return file;
+    }
+
+    async function prepareUploadFile(file) {
+      if (!file) throw new Error('Please select a file');
+      let out = await maybeCompressImage(file);
+      if (out.size > MAX_UPLOAD_BYTES) {
+        throw new Error(
+          `This file is ${formatBytes(out.size)}. The live free host only accepts uploads up to ~${formatBytes(MAX_UPLOAD_BYTES)}. ` +
+          `Please export a smaller file (flatten/compress PDF, or save PNG/JPG under 4 MB) and try again.`
+        );
+      }
+      return out;
+    }
 
     function setStatus(msg) {
       const btn = document.getElementById('statusBtn');
@@ -466,9 +540,9 @@
     }
 
     async function runPreflight() {
-      const file = document.getElementById('file').files[0];
+      const fileInput = document.getElementById('file').files[0];
       const product = document.getElementById('product').value;
-      if (!file) return alert('Please select a file');
+      if (!fileInput) return alert('Please select a file');
       if (product === 'custom' && !validateCustomDims()) return;
 
       setStatus('Running preflight…');
@@ -479,19 +553,18 @@
       lastBleedMethod = 'mirror';
       document.querySelector('input[name=bleedMethod][value=mirror]').checked = true;
 
-      const fd = new FormData();
-      fd.append('file', file);
-      fd.append('product_id', product);
-      appendCustomFields(fd, product);
-
       try {
-        const res = await fetch(`${API}/preflight`, { method: 'POST', body: fd });
-        const data = await res.json();
-        if (!res.ok) {
-          setStatus('Error: ' + (data.detail || res.statusText));
-          document.getElementById('runBtn').disabled = false;
-          return;
+        const file = await prepareUploadFile(fileInput);
+        if (file !== fileInput) {
+          setStatus(`Compressed upload to ${formatBytes(file.size)}…`);
         }
+        const fd = new FormData();
+        fd.append('file', file);
+        fd.append('product_id', product);
+        appendCustomFields(fd, product);
+
+        const res = await fetch(`${API}/preflight`, { method: 'POST', body: fd });
+        const data = await readApiJson(res);
         lastReport = data;
         const allFixes = [...new Set((data.issues || []).filter(c => c.fix_action).map(c => c.fix_action))];
         lastBaseFixes = allFixes.filter(a => a !== 'convert_cmyk');
@@ -506,7 +579,7 @@
         switchScreen('report');
         setStatus('');
       } catch (e) {
-        setStatus('Request failed — could not reach the API. Try refreshing, or open https://print-preflight-agent.vercel.app');
+        setStatus(e && e.message ? e.message : 'Request failed — could not reach the API. Try refreshing.');
       }
       document.getElementById('runBtn').disabled = false;
     }
@@ -563,23 +636,26 @@
     }
 
     async function generatePreview() {
-      const file = document.getElementById('file').files[0];
+      const fileInput = document.getElementById('file').files[0];
       const product = document.getElementById('product').value;
-      if (!file) return;
-
-      const fd = new FormData();
-      fd.append('file', file);
-      fd.append('product_id', product);
-      fd.append('actions', JSON.stringify(lastFixActions));
-      fd.append('bleed_method', lastBleedMethod);
-      appendCustomFields(fd, product);
+      if (!fileInput) return;
 
       try {
+        const file = await prepareUploadFile(fileInput);
+        const fd = new FormData();
+        fd.append('file', file);
+        fd.append('product_id', product);
+        fd.append('actions', JSON.stringify(lastFixActions));
+        fd.append('bleed_method', lastBleedMethod);
+        appendCustomFields(fd, product);
+
         const res = await fetch(`${API}/preview-pages`, { method: 'POST', body: fd });
-        if (!res.ok) return;
-        const data = await res.json();
+        const data = await readApiJson(res);
         renderPreview(data.pages || [], product);
-      } catch (e) {}
+      } catch (e) {
+        console.warn('preview failed', e);
+        if (e && e.message) setStatus(e.message);
+      }
     }
 
     function guideSvgMarkup(tx, ty, tx2, ty2, sx, sy, sx2, sy2) {
@@ -720,23 +796,27 @@
     }
 
     async function downloadFixed() {
-      const file = document.getElementById('file').files[0];
+      const fileInput = document.getElementById('file').files[0];
       const product = document.getElementById('product').value;
-      if (!file) return;
+      if (!fileInput) return;
 
       document.getElementById('downloadBtn').disabled = true;
       setStatus('Preparing download…');
 
-      const fd = new FormData();
-      fd.append('file', file);
-      fd.append('product_id', product);
-      fd.append('actions', JSON.stringify(lastFixActions));
-      fd.append('bleed_method', lastBleedMethod);
-      appendCustomFields(fd, product);
-
       try {
+        const file = await prepareUploadFile(fileInput);
+        const fd = new FormData();
+        fd.append('file', file);
+        fd.append('product_id', product);
+        fd.append('actions', JSON.stringify(lastFixActions));
+        fd.append('bleed_method', lastBleedMethod);
+        appendCustomFields(fd, product);
+
         const res = await fetch(`${API}/fix`, { method: 'POST', body: fd });
-        if (!res.ok) throw new Error('Download failed');
+        if (!res.ok) {
+          const text = await res.text();
+          throw new Error(explainHttpError(res.status, text));
+        }
         const blob = await res.blob();
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
@@ -744,11 +824,12 @@
         a.download = 'print-ready.' + (blob.type === 'application/pdf' ? 'pdf' : 'png');
         a.click();
         URL.revokeObjectURL(url);
+        setStatus('');
       } catch (e) {
-        alert('Download failed: ' + e.message);
+        alert(e && e.message ? e.message : 'Download failed');
+        setStatus(e && e.message ? e.message : 'Download failed');
       }
       document.getElementById('downloadBtn').disabled = false;
-      setStatus('');
     }
 
     document.getElementById('navReport').onclick = () => switchScreen('report');
