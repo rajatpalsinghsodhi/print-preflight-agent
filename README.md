@@ -42,14 +42,32 @@ The UI calls the API on the **same origin** (no hardcoded localhost), so it work
 
 App limit is **500MB** (UI + `MAX_FILE_SIZE` in `backend/server.py`).
 
-| Host | Large uploads |
-|---|---|
-| **Render (Docker)** | Yes — free Docker web service can accept up to the app limit |
-| **Vercel Hobby** | No — hard ~4.5MB request body limit; large files return HTTP 413 |
+| Host | Large uploads | Credit card |
+|---|---|---|
+| **Hugging Face Spaces (Docker)** | Best free option — more RAM than Render Free | Usually **not** required |
+| **Render (Docker)** | Yes in theory | May force a card even on Free |
+| **Vercel Hobby** | No — hard ~4.5MB body limit | Not required |
 
-For 500MB uploads live, deploy with Render (see below), not Vercel.
+For a **live** site that can take big print files **without paying**, use **Hugging Face Spaces** (below). Keep Vercel only for tiny demos.
 
-## Deploy (Vercel — free Hobby)
+## Deploy live without a card (Hugging Face Spaces)
+
+1. Open [Create a new Space](https://huggingface.co/new-space) (free account).
+2. **Space name:** `print-preflight-agent` (or anything).
+3. **SDK:** **Docker**.
+4. Create the Space, then **Settings → Repository → connect your GitHub repo**  
+   `rajatpalsinghsodhi/print-preflight-agent`  
+   (or push this repo into the Space git remote).
+5. In Space **Settings → Variables**, add:
+   - `PORT` = `7860`
+6. Wait for the build. Your live URL will look like:  
+   `https://<your-username>-print-preflight-agent.hf.space`
+
+Optional: add secret `ANTHROPIC_API_KEY` for AI messages.
+
+Free CPU Spaces typically have **much more RAM** than Render Free (512 MB), which matters for large PDFs.
+
+## Deploy (Vercel — free Hobby, small files only)
 
 Live (small files only): https://print-preflight-agent.vercel.app
 
@@ -60,21 +78,16 @@ npx vercel deploy --prebuilt --prod --yes
 
 `vercel.json` routes all traffic through the FastAPI app in `app.py` (same-origin UI + API). Optional env: `ANTHROPIC_API_KEY`.
 
-**Do not rely on Vercel for large print files** — use Render for 500MB support.
-
-## Deploy (Render / Docker) — recommended for large uploads
+## Deploy (Render / Docker) — only if Free works without a card
 
 One-click: [Deploy to Render](https://render.com/deploy?repo=https://github.com/rajatpalsinghsodhi/print-preflight-agent)
 
-Or connect the repo in the [Render dashboard](https://dashboard.render.com) — `render.yaml` defines a free Docker web service (`python serve.py`, health check `/`).
+If Render asks for a card with Free selected, **skip it** — use Hugging Face Spaces instead.
 
 ```bash
-# Or run the container yourself:
 docker build -t print-preflight-agent .
 docker run -p 8000:8000 -e ANTHROPIC_API_KEY=sk-... print-preflight-agent
 ```
-
-Set `ANTHROPIC_API_KEY` in the Render dashboard (optional; enables AI messages).
 
 ## API
 
