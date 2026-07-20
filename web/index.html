@@ -105,6 +105,32 @@
       background-image: radial-gradient(var(--tw-colors-outline-variant) 1px, transparent 1px);
       background-size: 16px 16px;
     }
+    .preview-frame {
+      position: relative;
+      display: inline-block;
+      max-width: 100%;
+      line-height: 0;
+    }
+    .preview-frame img {
+      display: block;
+      max-width: 100%;
+      width: auto;
+      height: auto;
+      border-radius: 0.25rem;
+    }
+    .preview-frame .preview-guides {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+    }
+    .preview-img-report {
+      max-height: 300px;
+    }
+    .preview-img-fixes {
+      max-height: min(60vh, 580px);
+    }
   </style>
 </head>
 <body class="bg-surface text-on-surface h-full flex flex-col font-body-md">
@@ -238,7 +264,7 @@
               <p class="text-body-md font-body-md text-on-surface-variant" id="summaryText"></p>
             </div>
           </div>
-          <button class="bg-on-background text-surface whitespace-nowrap px-6 py-2.5 rounded-lg font-body-sm font-medium hover:bg-on-surface-variant transition-colors shrink-0 flex items-center gap-2" onclick="switchScreen('fixes')">
+          <button class="bg-on-background text-surface whitespace-nowrap px-6 py-2.5 rounded-lg font-body-sm font-medium hover:bg-on-surface-variant transition-colors shrink-0 flex items-center gap-2" onclick="openFixesScreen()">
             <span class="material-symbols-outlined text-[18px]">auto_fix_high</span> Review Fixes
           </button>
         </div>
@@ -370,6 +396,8 @@
     let lastBaseFixes = [];
     let lastFixActions = [];
     let lastBleedMethod = 'mirror';
+    let lastPreviewPages = [];
+    let lastPreviewGuide = null;
     const BLEED_FIX_ACTIONS = ['add_bleed', 'fill_empty_bleed', 'resize_with_bleed'];
 
     function formatBytes(n) {
@@ -437,6 +465,17 @@
       });
     }
 
+    async function openFixesScreen() {
+      switchScreen('fixes');
+      if (!document.getElementById('file').files[0] || !lastReport) return;
+      setStatus('Generating preview…');
+      try {
+        await generatePreview();
+      } finally {
+        setStatus('');
+      }
+    }
+
     function onProductChange() {
       const product = document.getElementById('product').value;
       document.getElementById('customFields').style.display = product === 'custom' ? 'block' : 'none';
@@ -467,6 +506,19 @@
         const res = await fetch(`${API}/products`);
         Object.assign(productsData, await res.json());
       } catch (e) {}
+    }
+
+    async function ensureProductsLoaded() {
+      if (Object.keys(productsData).length) return;
+      await loadProducts();
+    }
+
+    function showPreviewError(message) {
+      const html = `<p class="text-body-sm text-error px-4 py-6 text-center">${message}</p>`;
+      ['previewStrip1', 'previewStrip2'].forEach(id => {
+        const strip = document.getElementById(id);
+        if (strip) strip.innerHTML = html;
+      });
     }
 
     function getPreviewProduct(productId) {
@@ -539,8 +591,8 @@
 
         renderReport(data);
         setStatus('Generating preview…');
-        await generatePreview();
         switchScreen('report');
+        await generatePreview();
         setStatus('');
       } catch (e) {
         setStatus(e && e.message ? e.message : 'Request failed — could not reach the API. Try refreshing.');
@@ -594,17 +646,25 @@
     async function fixOrientation() {
       if (!lastFixActions.includes('fix_orientation')) lastFixActions.push('fix_orientation');
       setStatus('Rotating file…');
-      await generatePreview();
       switchScreen('fixes');
-      setStatus('');
+      try {
+        await generatePreview();
+      } finally {
+        setStatus('');
+      }
     }
 
     async function generatePreview() {
       const fileInput = document.getElementById('file').files[0];
       const product = document.getElementById('product').value;
-      if (!fileInput) return;
+      if (!fileInput) return false;
 
       try {
+        await ensureProductsLoaded();
+        if (!getPreviewProduct(product)) {
+          throw new Error('Product specs not loaded. Refresh the page and try again.');
+        }
+
         const file = await prepareUploadFile(fileInput);
         const fd = new FormData();
         fd.append('file', file);
@@ -615,10 +675,17 @@
 
         const res = await fetch(`${API}/preview-pages`, { method: 'POST', body: fd });
         const data = await readApiJson(res);
-        renderPreview(data.pages || [], product);
+        if (!data.pages || !data.pages.length) {
+          throw new Error('Preview returned no pages.');
+        }
+        renderPreview(data.pages, product);
+        return true;
       } catch (e) {
         console.warn('preview failed', e);
-        if (e && e.message) setStatus(e.message);
+        const msg = (e && e.message) ? e.message : 'Preview failed. Try again.';
+        showPreviewError(msg);
+        setStatus(msg);
+        return false;
       }
     }
 
@@ -647,27 +714,22 @@
       `;
     }
 
-    function buildPageCard(imgUrl, fullW, fullH, guideHtml, pageLabel) {
+    function buildPageCard(imgUrl, guideHtml, pageLabel, imgClass) {
       const card = document.createElement('div');
-      card.className = 'relative flex-shrink-0 bg-surface shadow-sm border border-outline-variant/40 rounded overflow-hidden';
-      // Fit entirely inside the preview pane (no clipping) — constrained by both axes.
-      card.style.maxWidth = '100%';
-      card.style.maxHeight = '100%';
-      card.style.width = 'auto';
-      card.style.height = 'auto';
-      card.style.aspectRatio = `${fullW} / ${fullH}`;
+      card.className = 'preview-frame flex-shrink-0 shadow-sm border border-outline-variant/40 rounded overflow-hidden bg-surface';
 
       const img = document.createElement('img');
       img.src = imgUrl;
-      img.className = 'block w-full h-full object-contain';
-      img.style.aspectRatio = `${fullW} / ${fullH}`;
+      img.alt = 'Print preview';
+      img.draggable = false;
+      img.className = imgClass;
       card.appendChild(img);
 
       const svgNS = 'http://www.w3.org/2000/svg';
       const svg = document.createElementNS(svgNS, 'svg');
       svg.setAttribute('viewBox', '0 0 100 100');
       svg.setAttribute('preserveAspectRatio', 'none');
-      svg.setAttribute('class', 'absolute inset-0 w-full h-full');
+      svg.setAttribute('class', 'preview-guides');
       svg.innerHTML = guideHtml;
       card.appendChild(svg);
 
@@ -682,7 +744,10 @@
 
     function renderPreview(pages, productId) {
       const p = getPreviewProduct(productId);
-      if (!p || !pages.length) return;
+      if (!p || !pages.length) {
+        showPreviewError('Could not render preview — product specs missing.');
+        return;
+      }
 
       const fullW = p.width + 2 * p.bleed_in;
       const fullH = p.height + 2 * p.bleed_in;
@@ -694,6 +759,8 @@
       const sx2 = 100 - sx, sy2 = 100 - sy;
       const guideHtml = guideSvgMarkup(tx, ty, tx2, ty2, sx, sy, sx2, sy2);
 
+      lastPreviewPages = pages;
+      lastPreviewGuide = { tx, ty };
       drawBleedZoom(pages[0], tx, ty);
 
       const multi = pages.length > 1;
@@ -710,53 +777,15 @@
 
       pages.forEach((url, i) => {
         const pageLabel = multi ? (pages.length === 2 ? (i === 0 ? 'Front' : 'Back') : `Page ${i + 1}`) : '';
-        strip1.appendChild(buildPageCard(url, fullW, fullH, guideHtml, pageLabel));
-        strip2.appendChild(buildPageCard(url, fullW, fullH, guideHtml, pageLabel));
+        strip1.appendChild(buildPageCard(url, guideHtml, pageLabel, 'preview-img-report'));
+        strip2.appendChild(buildPageCard(url, guideHtml, pageLabel, 'preview-img-fixes'));
       });
-
-      // After images load, size each card to fit its strip without cropping.
-      [strip1, strip2].forEach(strip => {
-        strip.querySelectorAll('img').forEach(img => {
-          const fit = () => fitPreviewCard(img.parentElement, strip);
-          if (img.complete) fit();
-          else img.addEventListener('load', fit, { once: true });
-        });
-        // Re-fit on strip resize (window / layout changes)
-        if (!strip._previewFitObs) {
-          strip._previewFitObs = new ResizeObserver(() => {
-            strip.querySelectorAll(':scope > div').forEach(card => fitPreviewCard(card, strip));
-          });
-          strip._previewFitObs.observe(strip);
-        }
-      });
-    }
-
-    function fitPreviewCard(card, strip) {
-      if (!card || !strip) return;
-      const m = String(card.style.aspectRatio || '').match(/([\d.]+)\s*\/\s*([\d.]+)/);
-      if (!m) return;
-      const ratio = parseFloat(m[1]) / parseFloat(m[2]);
-      if (!ratio || !isFinite(ratio)) return;
-
-      const padX = 32, padY = 32;
-      const availW = Math.max(80, strip.clientWidth - padX);
-      const availH = Math.max(80, strip.clientHeight - padY);
-      let w = availW;
-      let h = w / ratio;
-      if (h > availH) {
-        h = availH;
-        w = h * ratio;
-      }
-      card.style.width = Math.floor(w) + 'px';
-      card.style.height = Math.floor(h) + 'px';
-      card.style.maxWidth = '100%';
-      card.style.maxHeight = '100%';
     }
 
     function setBleedMethod(method) {
       lastBleedMethod = method;
       setStatus('Updating preview…');
-      generatePreview().then(() => setStatus(''));
+      generatePreview().finally(() => setStatus(''));
     }
 
     async function downloadFixed() {
@@ -797,7 +826,7 @@
     }
 
     document.getElementById('navReport').onclick = () => switchScreen('report');
-    document.getElementById('navFixes').onclick = () => switchScreen('fixes');
+    document.getElementById('navFixes').onclick = () => openFixesScreen();
     document.getElementById('navUpload').onclick = () => switchScreen('upload');
 
     // Drag-and-drop + click-to-browse file upload
