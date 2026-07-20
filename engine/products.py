@@ -86,9 +86,17 @@ def build_custom_product(width: float, height: float, bleed: float) -> dict:
         raise ValueError("Bleed cannot be negative.")
     if bleed > min(width, height) / 2:
         raise ValueError("Bleed is too large for the given dimensions.")
+    area = width * height
+    # Large-format viewing distance: banners/posters don't need 300 DPI.
+    if area > 200:
+        min_dpi = 150
+    elif area > 50:
+        min_dpi = 200
+    else:
+        min_dpi = 300
     return {
         "name": f'Custom {width:g}"x{height:g}"',
         "width": width, "height": height, "bleed": bleed,
-        "min_dpi": 100 if width * height > 200 else (150 if width * height > 50 else 300),
+        "min_dpi": min_dpi,
         "safe_margin": bleed,
     }

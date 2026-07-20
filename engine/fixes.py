@@ -23,8 +23,10 @@ except ImportError:
 
 Image.MAX_IMAGE_PIXELS = 500_000_000
 
-MAX_FIX_PIXELS = 20_000_000       # ~20 MP cap for /fix output
-MAX_PREVIEW_PIXELS = 4_000_000    # ~4 MP cap for on-screen preview
+# Preview stays small for serverless memory. Downloads aim for print quality and
+# only scale down when the canvas would otherwise exceed the pixel budget.
+MAX_FIX_PIXELS = 100_000_000      # ~100 MP for /fix downloads
+MAX_PREVIEW_PIXELS = 4_000_000    # ~4 MP for on-screen preview only
 MIN_RASTER_DPI = 36.0
 
 
@@ -39,9 +41,24 @@ def _cap_dpi(full_w_in: float, full_h_in: float, target_dpi: float, max_pixels: 
     return max(MIN_RASTER_DPI, target_dpi * scale)
 
 
+def _ideal_print_dpi(product: dict, preview_mode: bool = False) -> float:
+    """Choose a print-quality raster target. Preview can use product min_dpi only."""
+    min_dpi = float(product.get("min_dpi", 300))
+    if preview_mode:
+        return min_dpi
+    area = float(product["width"]) * float(product["height"])
+    # Prefer the historical high-quality flatten target for small formats.
+    if area <= 50:
+        return max(min_dpi, 600.0)
+    if area <= 200:
+        return max(min_dpi, 300.0)
+    # Large format / banners: product min_dpi (often 100–150) is correct for viewing distance.
+    return min_dpi
+
+
 def _choose_raster_dpi(page_w_in: float, page_h_in: float, out_w_in: float, out_h_in: float,
                        target_dpi: float, max_pixels: int) -> float:
-    """Pick a raster DPI that fits both the source page and target canvas in memory."""
+    """Pick the highest DPI that fits both the source page and target canvas in memory."""
     src_cap = _cap_dpi(page_w_in, page_h_in, target_dpi, max_pixels)
     out_cap = _cap_dpi(out_w_in, out_h_in, target_dpi, max_pixels)
     return max(MIN_RASTER_DPI, min(target_dpi, src_cap, out_cap))
@@ -255,15 +272,16 @@ def fix_convert_cmyk(img: Image.Image) -> Image.Image:
 # ---------------------------------------------------------------- pdf fixes
 
 def fix_pdf(data: bytes, product: dict, actions: list, bleed_method: str = "mirror",
-            max_pixels: int = MAX_FIX_PIXELS, allow_upscale: bool = True) -> bytes:
+            max_pixels: int = MAX_FIX_PIXELS, allow_upscale: bool = True,
+            preview_mode: bool = False) -> bytes:
     """
     PDF strategy: rasterize at print DPI onto the correct full-bleed canvas.
     This solves bleed, sizing, and font problems in one pass.
-    Trade-off: vector content becomes raster — at 300+ DPI this is
+    Trade-off: vector content becomes raster — at 300–600 DPI this is
     print-acceptable for the vast majority of small-format products.
     """
     doc = fitz.open(stream=data, filetype="pdf")
-    target_dpi = float(product["min_dpi"])
+    target_dpi = _ideal_print_dpi(product, preview_mode=preview_mode)
     full_w_in = product["width"] + 2 * product["bleed"]
     full_h_in = product["height"] + 2 * product["bleed"]
 
@@ -303,7 +321,8 @@ def fix_pdf(data: bytes, product: dict, actions: list, bleed_method: str = "mirr
 
         buf = io.BytesIO()
         actual_dpi = img.width / full_w_in
-        img.save(buf, format="PNG", dpi=(actual_dpi, actual_dpi))
+        # Lossless PNG — never JPEG — so download quality is not lossy-compressed.
+        img.save(buf, format="PNG", dpi=(actual_dpi, actual_dpi), compress_level=6)
         buf.seek(0)
 
         # Use the known target dimensions in inches — don't derive from pixel count
@@ -338,6 +357,7 @@ def apply_fixes(data: bytes, filename: str, product_id: str, fix_actions: list,
         fixed = fix_pdf(
             data, product, fix_actions, bleed_method,
             max_pixels=max_pixels, allow_upscale=allow_upscale,
+            preview_mode=preview_mode,
         )
         applied = [a for a in fix_actions if a in ("add_bleed", "fill_empty_bleed", "resize_with_bleed", "flatten", "fix_orientation")]
         if not applied:
