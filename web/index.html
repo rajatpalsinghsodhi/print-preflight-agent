@@ -484,7 +484,7 @@
       const isLocal = host === 'localhost' || host === '127.0.0.1';
       const quality = (qualityHeader || '').toLowerCase();
       if (quality === 'lossless' || (!qualityHeader && isLocal)) {
-        note.textContent = 'Lossless pixels (no JPEG). Smaller MB than upload is normal — packing/re-encoding, not quality loss. Preview can still look soft.';
+        note.textContent = 'Artwork stays vector-sharp (like the original). Only bleed edges are raster. Smaller file size is normal.';
       } else if (quality === 'capped' || host.includes('vercel')) {
         note.textContent = 'Live host may downscale large files. For full print DPI, download via local server.';
       } else {

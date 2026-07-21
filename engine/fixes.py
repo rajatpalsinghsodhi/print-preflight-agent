@@ -330,19 +330,157 @@ def _png_compress_level(lossless: bool) -> int:
     return 1
 
 
+def _fit_letterbox_rect(src_w: float, src_h: float, box: "fitz.Rect") -> "fitz.Rect":
+    """Dest rect inside box that fits src aspect ratio (letterbox)."""
+    bw, bh = box.width, box.height
+    if src_w <= 0 or src_h <= 0 or bw <= 0 or bh <= 0:
+        return fitz.Rect(box)
+    scale = min(bw / src_w, bh / src_h)
+    tw, th = src_w * scale, src_h * scale
+    x0 = box.x0 + (bw - tw) / 2.0
+    y0 = box.y0 + (bh - th) / 2.0
+    return fitz.Rect(x0, y0, x0 + tw, y0 + th)
+
+
+def _insert_pil_strip(page, img: Image.Image, rect: "fitz.Rect") -> None:
+    buf = io.BytesIO()
+    img.save(buf, format="PNG", compress_level=1)
+    buf.seek(0)
+    page.insert_image(rect, stream=buf.read(), keep_proportion=False)
+
+
+def _paint_bleed_strips(page, trim_img: Image.Image, trim_rect: "fitz.Rect",
+                        page_rect: "fitz.Rect", bleed_px: int, method: str) -> None:
+    """Paint only the bleed ring as rasters; leave trim_rect vector content alone."""
+    if bleed_px <= 0:
+        return
+    full = _extend_bleed(trim_img, bleed_px, method)
+    fw, fh = full.size
+    b = bleed_px
+    # Map full-image pixel box → page points
+    # full covers page_rect exactly
+    def px_rect(x0, y0, x1, y1):
+        pw, ph = page_rect.width, page_rect.height
+        return fitz.Rect(
+            page_rect.x0 + x0 / fw * pw,
+            page_rect.y0 + y0 / fh * ph,
+            page_rect.x0 + x1 / fw * pw,
+            page_rect.y0 + y1 / fh * ph,
+        )
+
+    _insert_pil_strip(page, full.crop((0, 0, fw, b)), px_rect(0, 0, fw, b))  # top
+    _insert_pil_strip(page, full.crop((0, fh - b, fw, fh)), px_rect(0, fh - b, fw, fh))  # bottom
+    _insert_pil_strip(page, full.crop((0, b, b, fh - b)), px_rect(0, b, b, fh - b))  # left mid
+    _insert_pil_strip(page, full.crop((fw - b, b, fw, fh - b)), px_rect(fw - b, b, fw, fh - b))  # right mid
+
+
+def fix_pdf_vector(data: bytes, product: dict, actions: list, bleed_method: str = "mirror") -> bytes:
+    """
+    Keep page artwork as vectors (sharp at any zoom). Only the bleed margin is
+    rasterized from mirrored/extended edge strips.
+    """
+    doc = fitz.open(stream=data, filetype="pdf")
+    bleed_in = float(product["bleed"])
+    trim_w_in = float(product["width"])
+    trim_h_in = float(product["height"])
+    full_w_in = trim_w_in + 2 * bleed_in
+    full_h_in = trim_h_in + 2 * bleed_in
+
+    needs_orientation = "fix_orientation" in actions
+    needs_resize = "resize_with_bleed" in actions
+    needs_bleed = "add_bleed" in actions
+    needs_fill = "fill_empty_bleed" in actions
+
+    page0 = doc[0]
+    pw_in, ph_in = page0.rect.width / 72.0, page0.rect.height / 72.0
+    rotate = 0
+    if needs_orientation:
+        expected_portrait = trim_w_in < trim_h_in
+        file_portrait = pw_in < ph_in
+        if expected_portrait != file_portrait and trim_w_in != trim_h_in:
+            rotate = 270  # match PIL ROTATE_270 (90° clockwise)
+    elif (pw_in < ph_in) != (full_w_in < full_h_in) and full_w_in != full_h_in:
+        # Match old raster path: swap target canvas to follow file orientation
+        full_w_in, full_h_in = full_h_in, full_w_in
+        trim_w_in, trim_h_in = trim_h_in, trim_w_in
+
+    bleed_pt = bleed_in * 72.0
+    full_w_pt, full_h_pt = full_w_in * 72.0, full_h_in * 72.0
+    trim_w_pt, trim_h_pt = trim_w_in * 72.0, trim_h_in * 72.0
+
+    # High DPI only for thin bleed strips (cheap vs full-page flatten)
+    strip_dpi = max(float(product.get("min_dpi", 300)), 300.0)
+    src_dpi = _estimate_pdf_page_dpi(page0)
+    if src_dpi > 0:
+        strip_dpi = max(strip_dpi, min(src_dpi, 600.0))
+
+    out = fitz.open()
+    for i in range(min(doc.page_count, 2)):
+        src = doc[i]
+        new_page = out.new_page(width=full_w_pt, height=full_h_pt)
+        page_rect = new_page.rect
+        trim_rect = fitz.Rect(bleed_pt, bleed_pt, bleed_pt + trim_w_pt, bleed_pt + trim_h_pt)
+
+        clip = None
+        if needs_fill:
+            # Source is already full-bleed with empty margins — use inner trim area only
+            sw, sh = src.rect.width, src.rect.height
+            # Approximate bleed inset from product vs page size
+            inset_x = sw * (bleed_in / (trim_w_in + 2 * bleed_in)) if (trim_w_in + 2 * bleed_in) else 0
+            inset_y = sh * (bleed_in / (trim_h_in + 2 * bleed_in)) if (trim_h_in + 2 * bleed_in) else 0
+            clip = fitz.Rect(
+                src.rect.x0 + inset_x, src.rect.y0 + inset_y,
+                src.rect.x1 - inset_x, src.rect.y1 - inset_y,
+            )
+
+        # Place original page content into trim (vectors preserved)
+        src_w = clip.width if clip else src.rect.width
+        src_h = clip.height if clip else src.rect.height
+        if rotate in (90, 270):
+            src_w, src_h = src_h, src_w
+        if needs_resize or needs_fill:
+            dest = _fit_letterbox_rect(src_w, src_h, trim_rect)
+        else:
+            # add_bleed / orientation: fill trim box (may stretch if aspect differs)
+            dest = _fit_letterbox_rect(src_w, src_h, trim_rect)
+        new_page.show_pdf_page(
+            dest, doc, i, keep_proportion=False, rotate=rotate, clip=clip,
+        )
+
+        # Build bleed ring from a high-res render of the trim artwork only
+        if bleed_pt > 0 and (needs_resize or needs_bleed or needs_fill or needs_orientation):
+            zoom = strip_dpi / 72.0
+            # Render source fitted the same way into a trim-sized pixmap
+            # Use the vector page we just built, clipped to trim
+            pix = new_page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), clip=trim_rect, alpha=False)
+            trim_img = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
+            bleed_px = max(1, round(bleed_in * strip_dpi))
+            _paint_bleed_strips(new_page, trim_img, trim_rect, page_rect, bleed_px, bleed_method)
+
+    result = out.tobytes(deflate=True, garbage=4)
+    out.close()
+    doc.close()
+    return result
+
+
 def fix_pdf(data: bytes, product: dict, actions: list, bleed_method: str = "mirror",
             max_pixels: int = None, allow_upscale: bool = True,
             preview_mode: bool = False) -> bytes:
     """
-    PDF strategy: rasterize at print DPI onto the correct full-bleed canvas.
-    This solves bleed, sizing, and font problems in one pass.
-    Trade-off: vector content becomes raster — at full print DPI this is
-    print-acceptable. Local/lossless mode does not down-sample for memory,
-    and never rasterizes below the source PDF's embedded image DPI.
+    PDF fix entry: prefer vector-preserving output for downloads so zoom stays
+    sharp like the original. Preview / CMYK / constrained hosts still rasterize.
     """
     if max_pixels is None:
         max_pixels = MAX_PREVIEW_PIXELS if preview_mode else _download_max_pixels()
     lossless = (not preview_mode) and max_pixels <= 0
+
+    # Vector path: sharp artwork at any zoom (bleed margins only are raster).
+    if lossless and "convert_cmyk" not in actions:
+        try:
+            return fix_pdf_vector(data, product, actions, bleed_method)
+        except Exception:
+            # Fall through to full raster if vector compose fails
+            pass
 
     doc = fitz.open(stream=data, filetype="pdf")
     target_dpi = _ideal_print_dpi(product, preview_mode=preview_mode, lossless=lossless)
@@ -363,9 +501,11 @@ def fix_pdf(data: bytes, product: dict, actions: list, bleed_method: str = "mirr
         p = doc[i]
         page_w_in = p.rect.width / 72
         page_h_in = p.rect.height / 72
-        # Never render below the artwork's native embedded resolution when lossless.
         src_dpi = _estimate_pdf_page_dpi(p)
         page_target = max(target_dpi, src_dpi) if (lossless and src_dpi > 0) else target_dpi
+        # When falling back to full raster in lossless mode, push DPI hard so zoom holds up.
+        if lossless:
+            page_target = max(page_target, 600.0)
         dpi = _choose_raster_dpi(page_w_in, page_h_in, full_w_in, full_h_in, page_target, max_pixels)
         zoom = dpi / 72.0
         pix = p.get_pixmap(matrix=fitz.Matrix(zoom, zoom), alpha=False)
@@ -384,8 +524,7 @@ def fix_pdf(data: bytes, product: dict, actions: list, bleed_method: str = "mirr
         elif needs_fill:
             img = fix_fill_empty_bleed(img, product, bleed_method)
         elif needs_bleed:
-            bleed_px = round(product["bleed"] * dpi)
-            img = _extend_bleed(img, bleed_px, bleed_method)
+            img = _extend_bleed(img, round(product["bleed"] * dpi), bleed_method)
 
         buf = io.BytesIO()
         actual_dpi = img.width / full_w_in
@@ -396,7 +535,6 @@ def fix_pdf(data: bytes, product: dict, actions: list, bleed_method: str = "mirr
         new_page = out.new_page(width=w_pt, height=h_pt)
         new_page.insert_image(new_page.rect, stream=buf.read())
 
-    # deflate=True is lossless stream packing — smaller MB, same pixels.
     result = out.tobytes(deflate=True, garbage=4)
     out.close()
     doc.close()
