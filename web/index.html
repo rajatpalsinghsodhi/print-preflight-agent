@@ -484,11 +484,11 @@
       const isLocal = host === 'localhost' || host === '127.0.0.1';
       const quality = (qualityHeader || '').toLowerCase();
       if (quality === 'lossless' || (!qualityHeader && isLocal)) {
-        note.textContent = 'Download is lossless PNG/PDF (no quality downsampling). Preview may still look soft.';
+        note.textContent = 'Lossless pixels (no JPEG). Smaller MB than upload is normal — packing/re-encoding, not quality loss. Preview can still look soft.';
       } else if (quality === 'capped' || host.includes('vercel')) {
         note.textContent = 'Live host may downscale large files. For full print DPI, download via local server.';
       } else {
-        note.textContent = 'Print-ready file uses lossless PNG embedding (no JPEG compression).';
+        note.textContent = 'Print-ready file uses lossless PNG embedding (no JPEG). Smaller file size ≠ lower quality.';
       }
     }
 

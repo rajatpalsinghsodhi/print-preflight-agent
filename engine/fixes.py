@@ -240,7 +240,11 @@ def fix_resize_with_bleed(img: Image.Image, product: dict, bleed_method: str = "
         trim_w, trim_h = trim_h, trim_w
 
     effective_dpi = min(img.width / trim_w, img.height / trim_h)
-    dpi = max(effective_dpi, product["min_dpi"]) if allow_upscale else effective_dpi
+    # Never lower resolution below the source pixels (lossless / print path).
+    if allow_upscale:
+        dpi = max(effective_dpi, float(product["min_dpi"]))
+    else:
+        dpi = effective_dpi
     full_w = trim_w + 2 * product["bleed"]
     full_h = trim_h + 2 * product["bleed"]
     if max_pixels:
@@ -298,6 +302,34 @@ def fix_convert_cmyk(img: Image.Image) -> Image.Image:
 
 # ---------------------------------------------------------------- pdf fixes
 
+def _estimate_pdf_page_dpi(page) -> float:
+    """Best-effort source resolution from embedded images (0 if vector-only / unknown)."""
+    best = 0.0
+    try:
+        for info in page.get_image_info(xrefs=True):
+            w = float(info.get("width") or 0)
+            h = float(info.get("height") or 0)
+            bbox = info.get("bbox")
+            if not bbox or w <= 0 or h <= 0:
+                continue
+            # bbox is in PDF points (1/72"); convert to inches
+            bw = abs(bbox[2] - bbox[0]) / 72.0
+            bh = abs(bbox[3] - bbox[1]) / 72.0
+            if bw <= 0 or bh <= 0:
+                continue
+            best = max(best, w / bw, h / bh)
+    except Exception:
+        pass
+    return best
+
+
+def _png_compress_level(lossless: bool) -> int:
+    """zlib level only; never discards pixels. 0 = fastest/largest, still lossless."""
+    if lossless:
+        return 0
+    return 1
+
+
 def fix_pdf(data: bytes, product: dict, actions: list, bleed_method: str = "mirror",
             max_pixels: int = None, allow_upscale: bool = True,
             preview_mode: bool = False) -> bytes:
@@ -305,7 +337,8 @@ def fix_pdf(data: bytes, product: dict, actions: list, bleed_method: str = "mirr
     PDF strategy: rasterize at print DPI onto the correct full-bleed canvas.
     This solves bleed, sizing, and font problems in one pass.
     Trade-off: vector content becomes raster — at full print DPI this is
-    print-acceptable. Local/lossless mode does not down-sample for memory.
+    print-acceptable. Local/lossless mode does not down-sample for memory,
+    and never rasterizes below the source PDF's embedded image DPI.
     """
     if max_pixels is None:
         max_pixels = MAX_PREVIEW_PIXELS if preview_mode else _download_max_pixels()
@@ -325,11 +358,15 @@ def fix_pdf(data: bytes, product: dict, actions: list, bleed_method: str = "mirr
 
     out = fitz.open()
     pages = min(doc.page_count, 2)
+    compress = _png_compress_level(lossless)
     for i in range(pages):
         p = doc[i]
         page_w_in = p.rect.width / 72
         page_h_in = p.rect.height / 72
-        dpi = _choose_raster_dpi(page_w_in, page_h_in, full_w_in, full_h_in, target_dpi, max_pixels)
+        # Never render below the artwork's native embedded resolution when lossless.
+        src_dpi = _estimate_pdf_page_dpi(p)
+        page_target = max(target_dpi, src_dpi) if (lossless and src_dpi > 0) else target_dpi
+        dpi = _choose_raster_dpi(page_w_in, page_h_in, full_w_in, full_h_in, page_target, max_pixels)
         zoom = dpi / 72.0
         pix = p.get_pixmap(matrix=fitz.Matrix(zoom, zoom), alpha=False)
         img = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
@@ -352,15 +389,15 @@ def fix_pdf(data: bytes, product: dict, actions: list, bleed_method: str = "mirr
 
         buf = io.BytesIO()
         actual_dpi = img.width / full_w_in
-        # Lossless PNG (zlib). compress_level only affects file size/speed, not pixels.
-        img.save(buf, format="PNG", dpi=(actual_dpi, actual_dpi), compress_level=1)
+        img.save(buf, format="PNG", dpi=(actual_dpi, actual_dpi), compress_level=compress)
         buf.seek(0)
 
         w_pt, h_pt = full_w_in * 72, full_h_in * 72
         new_page = out.new_page(width=w_pt, height=h_pt)
         new_page.insert_image(new_page.rect, stream=buf.read())
 
-    result = out.tobytes(deflate=True)
+    # deflate=True is lossless stream packing — smaller MB, same pixels.
+    result = out.tobytes(deflate=True, garbage=4)
     out.close()
     doc.close()
     return result
@@ -444,6 +481,5 @@ def apply_fixes(data: bytes, filename: str, product_id: str, fix_actions: list,
     else:
         buf = io.BytesIO()
         out_name = filename.rsplit(".", 1)[0] + "_print_ready.png"
-        # Lossless PNG — never JPEG. compress_level does not discard pixels.
-        img.save(buf, format="PNG", dpi=(actual_dpi, actual_dpi), compress_level=1)
+        img.save(buf, format="PNG", dpi=(actual_dpi, actual_dpi), compress_level=_png_compress_level(max_pixels <= 0))
         return buf.getvalue(), out_name, applied

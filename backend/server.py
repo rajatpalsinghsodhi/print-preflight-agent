@@ -269,5 +269,6 @@ async def fix(
             "Content-Disposition": f'attachment; filename="{out_name}"',
             "X-Applied-Fixes": ",".join(applied),
             "X-Print-Quality": quality,
+            "X-Output-Bytes": str(len(fixed_bytes)),
         },
     )
