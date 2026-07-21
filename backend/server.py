@@ -23,7 +23,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from engine.products import PRODUCTS, build_custom_product
 from engine.preflight import run_preflight
-from engine.fixes import apply_fixes
+from engine.fixes import apply_fixes, _download_max_pixels
 from engine.agent import generate_customer_message
 
 app = FastAPI(title="Print Preflight Agent", version="1.0")
@@ -254,17 +254,20 @@ async def fix(
         raise HTTPException(
             413,
             "File too large to process at full resolution on this server. "
-            "Try exporting at a lower resolution or use a smaller physical size.",
+            "Try exporting at a lower resolution, use a smaller physical size, "
+            "or run locally for lossless downloads.",
         )
 
     media = "application/pdf" if out_name.endswith(".pdf") else (
         "image/tiff" if out_name.endswith(".tif") else "image/png")
 
+    quality = "lossless" if _download_max_pixels() <= 0 else "capped"
     return StreamingResponse(
         io.BytesIO(fixed_bytes),
         media_type=media,
         headers={
             "Content-Disposition": f'attachment; filename="{out_name}"',
             "X-Applied-Fixes": ",".join(applied),
+            "X-Print-Quality": quality,
         },
     )

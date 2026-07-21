@@ -467,12 +467,28 @@
 
     async function openFixesScreen() {
       switchScreen('fixes');
+      updateDownloadNote();
       if (!document.getElementById('file').files[0] || !lastReport) return;
       setStatus('Generating preview…');
       try {
         await generatePreview();
       } finally {
         setStatus('');
+      }
+    }
+
+    function updateDownloadNote(qualityHeader) {
+      const note = document.getElementById('downloadNote');
+      if (!note) return;
+      const host = location.hostname;
+      const isLocal = host === 'localhost' || host === '127.0.0.1';
+      const quality = (qualityHeader || '').toLowerCase();
+      if (quality === 'lossless' || (!qualityHeader && isLocal)) {
+        note.textContent = 'Download is lossless PNG/PDF (no quality downsampling). Preview may still look soft.';
+      } else if (quality === 'capped' || host.includes('vercel')) {
+        note.textContent = 'Live host may downscale large files. For full print DPI, download via local server.';
+      } else {
+        note.textContent = 'Print-ready file uses lossless PNG embedding (no JPEG compression).';
       }
     }
 
@@ -810,14 +826,18 @@
           const text = await res.text();
           throw new Error(explainHttpError(res.status, text));
         }
+        updateDownloadNote(res.headers.get('X-Print-Quality') || '');
         const blob = await res.blob();
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = 'print-ready.' + (blob.type === 'application/pdf' ? 'pdf' : 'png');
+        const disp = res.headers.get('Content-Disposition') || '';
+        const match = /filename="?([^";]+)"?/i.exec(disp);
+        a.download = match ? match[1] : ('print-ready.' + (blob.type === 'application/pdf' ? 'pdf' : 'png'));
         a.click();
         URL.revokeObjectURL(url);
-        setStatus('');
+        const q = (res.headers.get('X-Print-Quality') || '').toLowerCase();
+        setStatus(q === 'lossless' ? 'Downloaded (lossless print quality).' : 'Downloaded.');
       } catch (e) {
         alert(e && e.message ? e.message : 'Download failed');
         setStatus(e && e.message ? e.message : 'Download failed');

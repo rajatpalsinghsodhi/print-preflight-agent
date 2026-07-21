@@ -12,6 +12,7 @@ Fix actions:
 """
 
 import io
+import os
 import fitz
 from PIL import Image, ImageOps
 
@@ -23,15 +24,36 @@ except ImportError:
 
 Image.MAX_IMAGE_PIXELS = 500_000_000
 
-# Preview stays small for serverless memory. Downloads aim for print quality and
-# only scale down when the canvas would otherwise exceed the pixel budget.
-MAX_FIX_PIXELS = 100_000_000      # ~100 MP for /fix downloads
-MAX_PREVIEW_PIXELS = 4_000_000    # ~4 MP for on-screen preview only
+# Preview stays small for serverless memory.
+# Downloads: local/lossless = no pixel cap; cloud (e.g. Vercel) keeps a safety budget.
+MAX_FIX_PIXELS_CLOUD = 100_000_000   # ~100 MP when running on constrained hosts
+MAX_PREVIEW_PIXELS = 4_000_000       # ~4 MP for on-screen preview only
 MIN_RASTER_DPI = 36.0
 
 
+def _env_truthy(name: str) -> bool:
+    return os.environ.get(name, "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _is_constrained_host() -> bool:
+    """Vercel and similar serverless hosts cannot hold full print rasters in memory."""
+    return bool(os.environ.get("VERCEL") or os.environ.get("AWS_LAMBDA_FUNCTION_NAME"))
+
+
+def _download_max_pixels() -> int:
+    """
+    0 = no cap (true print DPI / source resolution).
+    Local defaults to lossless. Constrained hosts cap unless PRINT_LOSSLESS=1.
+    """
+    if _env_truthy("PRINT_LOSSLESS"):
+        return 0
+    if _env_truthy("PRINT_LOSSY") or _is_constrained_host():
+        return MAX_FIX_PIXELS_CLOUD
+    return 0  # local / full Docker: lossless by default
+
+
 def _cap_dpi(full_w_in: float, full_h_in: float, target_dpi: float, max_pixels: int) -> float:
-    """Reduce DPI so the full-bleed canvas stays within max_pixels."""
+    """Reduce DPI so the full-bleed canvas stays within max_pixels. max_pixels<=0 = no cap."""
     if full_w_in <= 0 or full_h_in <= 0 or max_pixels <= 0:
         return target_dpi
     pixels = (full_w_in * target_dpi) * (full_h_in * target_dpi)
@@ -41,24 +63,29 @@ def _cap_dpi(full_w_in: float, full_h_in: float, target_dpi: float, max_pixels: 
     return max(MIN_RASTER_DPI, target_dpi * scale)
 
 
-def _ideal_print_dpi(product: dict, preview_mode: bool = False) -> float:
-    """Choose a print-quality raster target. Preview can use product min_dpi only."""
+def _ideal_print_dpi(product: dict, preview_mode: bool = False, lossless: bool = False) -> float:
+    """Choose a print-quality raster target."""
     min_dpi = float(product.get("min_dpi", 300))
     if preview_mode:
         return min_dpi
     area = float(product["width"]) * float(product["height"])
-    # Prefer the historical high-quality flatten target for small formats.
+    if lossless:
+        # Full print quality: small jobs 600 DPI, everything else at least 300 (or product min).
+        if area <= 50:
+            return max(min_dpi, 600.0)
+        return max(min_dpi, 300.0)
     if area <= 50:
         return max(min_dpi, 600.0)
     if area <= 200:
         return max(min_dpi, 300.0)
-    # Large format / banners: product min_dpi (often 100–150) is correct for viewing distance.
     return min_dpi
 
 
 def _choose_raster_dpi(page_w_in: float, page_h_in: float, out_w_in: float, out_h_in: float,
                        target_dpi: float, max_pixels: int) -> float:
     """Pick the highest DPI that fits both the source page and target canvas in memory."""
+    if max_pixels <= 0:
+        return target_dpi
     src_cap = _cap_dpi(page_w_in, page_h_in, target_dpi, max_pixels)
     out_cap = _cap_dpi(out_w_in, out_h_in, target_dpi, max_pixels)
     return max(MIN_RASTER_DPI, min(target_dpi, src_cap, out_cap))
@@ -272,16 +299,20 @@ def fix_convert_cmyk(img: Image.Image) -> Image.Image:
 # ---------------------------------------------------------------- pdf fixes
 
 def fix_pdf(data: bytes, product: dict, actions: list, bleed_method: str = "mirror",
-            max_pixels: int = MAX_FIX_PIXELS, allow_upscale: bool = True,
+            max_pixels: int = None, allow_upscale: bool = True,
             preview_mode: bool = False) -> bytes:
     """
     PDF strategy: rasterize at print DPI onto the correct full-bleed canvas.
     This solves bleed, sizing, and font problems in one pass.
-    Trade-off: vector content becomes raster — at 300–600 DPI this is
-    print-acceptable for the vast majority of small-format products.
+    Trade-off: vector content becomes raster — at full print DPI this is
+    print-acceptable. Local/lossless mode does not down-sample for memory.
     """
+    if max_pixels is None:
+        max_pixels = MAX_PREVIEW_PIXELS if preview_mode else _download_max_pixels()
+    lossless = (not preview_mode) and max_pixels <= 0
+
     doc = fitz.open(stream=data, filetype="pdf")
-    target_dpi = _ideal_print_dpi(product, preview_mode=preview_mode)
+    target_dpi = _ideal_print_dpi(product, preview_mode=preview_mode, lossless=lossless)
     full_w_in = product["width"] + 2 * product["bleed"]
     full_h_in = product["height"] + 2 * product["bleed"]
 
@@ -321,11 +352,10 @@ def fix_pdf(data: bytes, product: dict, actions: list, bleed_method: str = "mirr
 
         buf = io.BytesIO()
         actual_dpi = img.width / full_w_in
-        # Lossless PNG — never JPEG — so download quality is not lossy-compressed.
-        img.save(buf, format="PNG", dpi=(actual_dpi, actual_dpi), compress_level=6)
+        # Lossless PNG (zlib). compress_level only affects file size/speed, not pixels.
+        img.save(buf, format="PNG", dpi=(actual_dpi, actual_dpi), compress_level=1)
         buf.seek(0)
 
-        # Use the known target dimensions in inches — don't derive from pixel count
         w_pt, h_pt = full_w_in * 72, full_h_in * 72
         new_page = out.new_page(width=w_pt, height=h_pt)
         new_page.insert_image(new_page.rect, stream=buf.read())
@@ -350,7 +380,7 @@ def apply_fixes(data: bytes, filename: str, product_id: str, fix_actions: list,
     product = custom_product if custom_product is not None else get_product(product_id)
     lower = filename.lower()
     applied = []
-    max_pixels = MAX_PREVIEW_PIXELS if preview_mode else MAX_FIX_PIXELS
+    max_pixels = MAX_PREVIEW_PIXELS if preview_mode else _download_max_pixels()
     allow_upscale = not preview_mode
 
     if lower.endswith(".pdf"):
@@ -392,15 +422,16 @@ def apply_fixes(data: bytes, filename: str, product_id: str, fix_actions: list,
         img = fix_convert_cmyk(img)
         applied.append("convert_cmyk")
 
-    dpi = product["min_dpi"]
+    full_w_in = product["width"] + 2 * product["bleed"]
+    full_h_in = product["height"] + 2 * product["bleed"]
+    if (img.width < img.height) != (full_w_in < full_h_in) and full_w_in != full_h_in:
+        full_w_in, full_h_in = full_h_in, full_w_in
+    actual_dpi = img.width / full_w_in if full_w_in else float(product["min_dpi"])
+
     if img.mode == "CMYK":
-        # Embed CMYK image in a PDF at the correct print dimensions
-        full_w_in = product["width"] + 2 * product["bleed"]
-        full_h_in = product["height"] + 2 * product["bleed"]
-        if (img.width < img.height) != (full_w_in < full_h_in) and full_w_in != full_h_in:
-            full_w_in, full_h_in = full_h_in, full_w_in
+        # Embed CMYK image in a PDF at the correct print dimensions (lossless TIFF).
         tiff_buf = io.BytesIO()
-        img.save(tiff_buf, format="TIFF", dpi=(dpi, dpi))
+        img.save(tiff_buf, format="TIFF", compression="tiff_adobe_deflate", dpi=(actual_dpi, actual_dpi))
         tiff_buf.seek(0)
         out_doc = fitz.open()
         w_pt, h_pt = full_w_in * 72, full_h_in * 72
@@ -413,5 +444,6 @@ def apply_fixes(data: bytes, filename: str, product_id: str, fix_actions: list,
     else:
         buf = io.BytesIO()
         out_name = filename.rsplit(".", 1)[0] + "_print_ready.png"
-        img.save(buf, format="PNG", dpi=(dpi, dpi))
+        # Lossless PNG — never JPEG. compress_level does not discard pixels.
+        img.save(buf, format="PNG", dpi=(actual_dpi, actual_dpi), compress_level=1)
         return buf.getvalue(), out_name, applied
