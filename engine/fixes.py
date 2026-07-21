@@ -475,12 +475,9 @@ def fix_pdf(data: bytes, product: dict, actions: list, bleed_method: str = "mirr
     lossless = (not preview_mode) and max_pixels <= 0
 
     # Vector path: sharp artwork at any zoom (bleed margins only are raster).
+    # Never silently fall back to full-page flatten — that is what caused visible pixels.
     if lossless and "convert_cmyk" not in actions:
-        try:
-            return fix_pdf_vector(data, product, actions, bleed_method)
-        except Exception:
-            # Fall through to full raster if vector compose fails
-            pass
+        return fix_pdf_vector(data, product, actions, bleed_method)
 
     doc = fitz.open(stream=data, filetype="pdf")
     target_dpi = _ideal_print_dpi(product, preview_mode=preview_mode, lossless=lossless)
@@ -548,6 +545,8 @@ def apply_fixes(data: bytes, filename: str, product_id: str, fix_actions: list,
                  preview_mode: bool = False) -> tuple:
     """
     Returns (fixed_bytes, output_filename, applied_actions)
+    or (fixed_bytes, output_filename, applied_actions, meta) when useful —
+    always 3-tuple for compatibility; engine tag via applied list prefix.
     """
     from .products import get_product
     if bleed_method not in ("mirror", "pixel"):
@@ -557,8 +556,12 @@ def apply_fixes(data: bytes, filename: str, product_id: str, fix_actions: list,
     applied = []
     max_pixels = MAX_PREVIEW_PIXELS if preview_mode else _download_max_pixels()
     allow_upscale = not preview_mode
+    engine = "raster"
 
     if lower.endswith(".pdf"):
+        lossless = (not preview_mode) and max_pixels <= 0
+        if lossless and "convert_cmyk" not in fix_actions:
+            engine = "vector"
         fixed = fix_pdf(
             data, product, fix_actions, bleed_method,
             max_pixels=max_pixels, allow_upscale=allow_upscale,
@@ -567,6 +570,7 @@ def apply_fixes(data: bytes, filename: str, product_id: str, fix_actions: list,
         applied = [a for a in fix_actions if a in ("add_bleed", "fill_empty_bleed", "resize_with_bleed", "flatten", "fix_orientation")]
         if not applied:
             applied = ["flatten"]
+        applied = [f"engine:{engine}"] + applied
         out_name = filename.rsplit(".", 1)[0] + "_print_ready.pdf"
         return fixed, out_name, applied
 

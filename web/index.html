@@ -477,18 +477,21 @@
       }
     }
 
-    function updateDownloadNote(qualityHeader) {
+    function updateDownloadNote(qualityHeader, engineHeader) {
       const note = document.getElementById('downloadNote');
       if (!note) return;
       const host = location.hostname;
       const isLocal = host === 'localhost' || host === '127.0.0.1';
       const quality = (qualityHeader || '').toLowerCase();
-      if (quality === 'lossless' || (!qualityHeader && isLocal)) {
-        note.textContent = 'Artwork stays vector-sharp (like the original). Only bleed edges are raster. Smaller file size is normal.';
+      const engine = (engineHeader || '').toLowerCase();
+      if (engine === 'vector' || (isLocal && !engineHeader)) {
+        note.textContent = 'Download keeps PDF vectors (sharp zoom). Only bleed edges are raster. Hard-refresh if you still see a soft/pixelated file.';
+      } else if (quality === 'lossless') {
+        note.textContent = 'Lossless pixels (no JPEG). Smaller MB than upload can still be normal.';
       } else if (quality === 'capped' || host.includes('vercel')) {
-        note.textContent = 'Live host may downscale large files. For full print DPI, download via local server.';
+        note.textContent = 'Live host may flatten/downscale. Use local server for sharp downloads.';
       } else {
-        note.textContent = 'Print-ready file uses lossless PNG embedding (no JPEG). Smaller file size ≠ lower quality.';
+        note.textContent = 'Print-ready export.';
       }
     }
 
@@ -826,7 +829,7 @@
           const text = await res.text();
           throw new Error(explainHttpError(res.status, text));
         }
-        updateDownloadNote(res.headers.get('X-Print-Quality') || '');
+        updateDownloadNote(res.headers.get('X-Print-Quality') || '', res.headers.get('X-Print-Engine') || '');
         const blob = await res.blob();
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
@@ -837,7 +840,10 @@
         a.click();
         URL.revokeObjectURL(url);
         const q = (res.headers.get('X-Print-Quality') || '').toLowerCase();
-        setStatus(q === 'lossless' ? 'Downloaded (lossless print quality).' : 'Downloaded.');
+        const eng = (res.headers.get('X-Print-Engine') || '').toLowerCase();
+        if (eng === 'vector') setStatus('Downloaded — vector artwork preserved (zoom should stay sharp).');
+        else if (q === 'lossless') setStatus('Downloaded (lossless print quality).');
+        else setStatus('Downloaded.');
       } catch (e) {
         alert(e && e.message ? e.message : 'Download failed');
         setStatus(e && e.message ? e.message : 'Download failed');

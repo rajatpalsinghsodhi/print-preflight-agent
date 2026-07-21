@@ -262,13 +262,21 @@ async def fix(
         "image/tiff" if out_name.endswith(".tif") else "image/png")
 
     quality = "lossless" if _download_max_pixels() <= 0 else "capped"
+    engine = "raster"
+    clean_applied = []
+    for a in applied:
+        if isinstance(a, str) and a.startswith("engine:"):
+            engine = a.split(":", 1)[1]
+        else:
+            clean_applied.append(a)
     return StreamingResponse(
         io.BytesIO(fixed_bytes),
         media_type=media,
         headers={
             "Content-Disposition": f'attachment; filename="{out_name}"',
-            "X-Applied-Fixes": ",".join(applied),
+            "X-Applied-Fixes": ",".join(clean_applied),
             "X-Print-Quality": quality,
+            "X-Print-Engine": engine,
             "X-Output-Bytes": str(len(fixed_bytes)),
         },
     )
