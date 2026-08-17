@@ -467,6 +467,7 @@
 
     async function openFixesScreen() {
       switchScreen('fixes');
+      updateBleedControls();
       updateDownloadNote();
       if (!document.getElementById('file').files[0] || !lastReport) return;
       setStatus('Generating preview…');
@@ -477,6 +478,39 @@
       }
     }
 
+    function productHasBleed() {
+      const p = getPreviewProduct(document.getElementById('product').value);
+      return !!(p && Number(p.bleed_in) > 0);
+    }
+
+    function updateBleedControls() {
+      const show = productHasBleed();
+      document.getElementById('bleedMethodCard').style.display = show ? 'block' : 'none';
+      document.getElementById('bleedZoomWrap').style.display = show ? 'block' : 'none';
+      // Highlight selected method card borders
+      document.querySelectorAll('input[name=bleedMethod]').forEach(input => {
+        const label = input.closest('label');
+        if (!label) return;
+        if (input.checked) {
+          label.className = 'relative flex cursor-pointer p-4 border border-primary bg-surface-container-low rounded-lg transition-all shadow-sm';
+        } else {
+          label.className = 'relative flex cursor-pointer p-4 border border-outline-variant hover:border-outline bg-surface rounded-lg transition-all hover:bg-surface-container-low';
+        }
+      });
+    }
+
+    /** Actions sent to preview/download — ensure a bleed fix is included so method matters. */
+    function actionsForExport() {
+      const actions = lastFixActions.filter(a => a !== 'upscale');
+      if (productHasBleed() && !actions.some(a => BLEED_FIX_ACTIONS.includes(a))) {
+        // Prefer remaking bleed from trim if empty-bleed was ever suggested; else resize canvas.
+        const preferFill = (lastBaseFixes || []).includes('fill_empty_bleed')
+          || ((lastReport && lastReport.issues) || []).some(i => i.fix_action === 'fill_empty_bleed');
+        actions.push(preferFill ? 'fill_empty_bleed' : 'resize_with_bleed');
+      }
+      return actions;
+    }
+
     function updateDownloadNote(qualityHeader, engineHeader) {
       const note = document.getElementById('downloadNote');
       if (!note) return;
@@ -485,7 +519,7 @@
       const quality = (qualityHeader || '').toLowerCase();
       const engine = (engineHeader || '').toLowerCase();
       if (engine === 'vector' || (isLocal && !engineHeader)) {
-        note.textContent = 'Download keeps PDF vectors (sharp zoom). Only bleed edges are raster. Hard-refresh if you still see a soft/pixelated file.';
+        note.textContent = 'Download keeps original resolution (no upscale). PDF vectors stay sharp; PNG/JPG exports match your source pixels plus bleed.';
       } else if (quality === 'lossless') {
         note.textContent = 'Lossless pixels (no JPEG). Smaller MB than upload can still be normal.';
       } else if (quality === 'capped' || host.includes('vercel')) {
@@ -604,9 +638,7 @@
         const allFixes = [...new Set((data.issues || []).filter(c => c.fix_action).map(c => c.fix_action))];
         lastBaseFixes = allFixes.filter(a => a !== 'convert_cmyk');
         lastFixActions = [...lastBaseFixes];
-        const hasBleedFix = lastBaseFixes.some(a => BLEED_FIX_ACTIONS.includes(a));
-        document.getElementById('bleedMethodCard').style.display = hasBleedFix ? 'block' : 'none';
-        document.getElementById('bleedZoomWrap').style.display = hasBleedFix ? 'block' : 'none';
+        updateBleedControls();
 
         renderReport(data);
         setStatus('Generating preview…');
@@ -688,7 +720,7 @@
         const fd = new FormData();
         fd.append('file', file);
         fd.append('product_id', product);
-        fd.append('actions', JSON.stringify(lastFixActions));
+        fd.append('actions', JSON.stringify(actionsForExport()));
         fd.append('bleed_method', lastBleedMethod);
         appendCustomFields(fd, product);
 
@@ -698,6 +730,7 @@
           throw new Error('Preview returned no pages.');
         }
         renderPreview(data.pages, product);
+        updateBleedControls();
         return true;
       } catch (e) {
         console.warn('preview failed', e);
@@ -803,6 +836,7 @@
 
     function setBleedMethod(method) {
       lastBleedMethod = method;
+      updateBleedControls();
       setStatus('Updating preview…');
       generatePreview().finally(() => setStatus(''));
     }
@@ -820,7 +854,7 @@
         const fd = new FormData();
         fd.append('file', file);
         fd.append('product_id', product);
-        fd.append('actions', JSON.stringify(lastFixActions));
+        fd.append('actions', JSON.stringify(actionsForExport()));
         fd.append('bleed_method', lastBleedMethod);
         appendCustomFields(fd, product);
 

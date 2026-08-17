@@ -23,7 +23,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from engine.products import PRODUCTS, build_custom_product
 from engine.preflight import run_preflight
-from engine.fixes import apply_fixes, _download_max_pixels
+from engine.fixes import apply_fixes, _download_max_pixels, _is_constrained_host
 from engine.agent import generate_customer_message
 
 app = FastAPI(title="Print Preflight Agent", version="1.0")
@@ -78,14 +78,20 @@ def list_products():
 MAX_PREVIEW_PAGES = 20
 
 
-def _render_page_thumbnails(fixed_bytes: bytes, out_name: str, original_lower: str, max_side: int = 1600) -> list:
+def _render_page_thumbnails(fixed_bytes: bytes, out_name: str, original_lower: str,
+                            max_side: int = None, pdf_zoom: float = None) -> list:
     """Render every page (image = 1 page, PDF = up to MAX_PREVIEW_PAGES) as a base64 PNG data URL."""
+    if max_side is None:
+        max_side = 1600 if _is_constrained_host() else 2800
+    if pdf_zoom is None:
+        pdf_zoom = 2.0 if _is_constrained_host() else 3.0
+
     pages = []
     if out_name.endswith(".pdf") or original_lower.endswith(".pdf"):
         doc = fitz.open(stream=fixed_bytes, filetype="pdf")
         count = min(doc.page_count, MAX_PREVIEW_PAGES)
         for i in range(count):
-            pix = doc[i].get_pixmap(matrix=fitz.Matrix(2.0, 2.0), alpha=False)
+            pix = doc[i].get_pixmap(matrix=fitz.Matrix(pdf_zoom, pdf_zoom), alpha=False)
             pages.append(Image.frombytes("RGB", (pix.width, pix.height), pix.samples))
         doc.close()
     else:
@@ -99,7 +105,7 @@ def _render_page_thumbnails(fixed_bytes: bytes, out_name: str, original_lower: s
         if max(img.width, img.height) > max_side:
             img.thumbnail((max_side, max_side), Image.LANCZOS)
         buf = io.BytesIO()
-        img.save(buf, format="PNG")
+        img.save(buf, format="PNG", compress_level=1)
         encoded.append("data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii"))
     return encoded
 
@@ -125,12 +131,15 @@ async def preview_pages(
     except ValueError as e:
         raise HTTPException(400, str(e))
 
+    # Local: use full-quality fix (vector PDF) then sharp thumbs. Vercel: light preview_mode.
+    use_preview_mode = _is_constrained_host()
+
     if action_list:
         try:
             fixed_bytes, out_name, _ = apply_fixes(
                 data, file.filename, product_id, action_list,
                 custom_product=custom_product, bleed_method=bleed_method,
-                preview_mode=True,
+                preview_mode=use_preview_mode,
             )
         except ValueError as e:
             raise HTTPException(400, str(e))
@@ -174,7 +183,7 @@ async def preview_image(
             fixed_bytes, out_name, _ = apply_fixes(
                 data, file.filename, product_id, action_list,
                 custom_product=custom_product, bleed_method=bleed_method,
-                preview_mode=True,
+                preview_mode=_is_constrained_host(),
             )
         except ValueError as e:
             raise HTTPException(400, str(e))

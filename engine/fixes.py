@@ -555,7 +555,11 @@ def apply_fixes(data: bytes, filename: str, product_id: str, fix_actions: list,
     lower = filename.lower()
     applied = []
     max_pixels = MAX_PREVIEW_PIXELS if preview_mode else _download_max_pixels()
-    allow_upscale = not preview_mode
+    lossless = (not preview_mode) and max_pixels <= 0
+    # Never upscale on export — stretching low-res art (e.g. Figma 1x) causes visible pixels.
+    allow_upscale = False
+    if not preview_mode:
+        fix_actions = [a for a in fix_actions if a != "upscale"]
     engine = "raster"
 
     if lower.endswith(".pdf"):
